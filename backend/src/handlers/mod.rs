@@ -1,0 +1,16 @@
+pub mod absensi;
+pub mod auth;
+pub mod cuti;
+pub mod dashboard;
+pub mod karyawan;
+pub mod kinerja;
+pub mod payroll;
+pub mod rekrutmen;
+
+use crate::repositories::KaryawanRepository;
+use crate::AppState;
+
+/// Helper bersama: nama karyawan via Repository (handler tak menulis query).
+pub async fn nama_karyawan(st: &AppState, id: i32) -> String {
+    KaryawanRepository::new(st.db.clone()).find_by_id(id).await.ok().flatten().map(|k| k.nama).unwrap_or_default()
+}

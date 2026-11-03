@@ -1,0 +1,53 @@
+# KARSA SDM — tumpukan deploy untuk laptop/VPS user.
+#
+# Status: backend SUDAH mendukung & teruji di MySQL 8 (VM agent, 2026-11-03:
+# migrasi + cargo test + E2E + uji browser di atas MySQL asli). Compose ini
+# menjalankan api langsung terhadap layanan mysql di bawah. Compose sendiri
+# belum dijalankan di VM agent (tidak ada runtime kontainer terverifikasi
+# di sana) — jalankan & uji di laptop/VPS Anda.
+#
+# Kredensial di bawah adalah PLACEHOLDER dev untuk compose lokal; ganti
+# lewat environment / file .env di samping compose ini untuk pemakaian nyata.
+services:
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev_ganti_ini}
+      MYSQL_DATABASE: karsa_db
+      MYSQL_USER: karsa
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-karsa_dev_ganti_ini}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    environment:
+      # Backend memilih dialek dari skema URL: mysql:// -> migrasi MySQL.
+      DATABASE_URL: mysql://karsa:${MYSQL_PASSWORD:-karsa_dev_ganti_ini}@mysql:3306/karsa_db
+      PORT: "8080"
+      JWT_SECRET: ${JWT_SECRET:-ganti-dengan-secret-acak}
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080/api}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  mysql-data:

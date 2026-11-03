@@ -1,0 +1,96 @@
+use serde::{Deserialize, Serialize};
+
+// ---------- Auth ----------
+#[derive(Deserialize)]
+pub struct LoginRequest { pub email: String, pub password: String }
+#[derive(Serialize)]
+pub struct UserPublic { pub id: i32, pub nama: String, pub email: String, pub peran: String }
+#[derive(Serialize)]
+pub struct LoginResponse { pub token: String, pub user: UserPublic }
+
+// ---------- Karyawan ----------
+#[derive(Deserialize)]
+pub struct KaryawanInput {
+    pub nama: String, pub email: String, pub telepon: Option<String>,
+    pub divisi: String, pub jabatan: String, pub status: Option<String>,
+    pub tanggal_masuk: String, pub gaji_pokok: i64,
+}
+pub type KaryawanResponse = crate::entities::karyawan::Model;
+
+// ---------- Absensi ----------
+#[derive(Serialize)]
+pub struct AbsensiResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub tanggal: String,
+    pub jam_masuk: Option<String>, pub jam_keluar: Option<String>, pub status: String, pub lembur_jam: f64,
+}
+#[derive(Deserialize)]
+pub struct KaryawanIdInput { pub karyawan_id: i32 }
+#[derive(Serialize)]
+pub struct RekapItem { pub status: String, pub jumlah: i64 }
+
+// ---------- Cuti ----------
+#[derive(Serialize)]
+pub struct CutiResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub jenis: String,
+    pub tanggal_mulai: String, pub tanggal_selesai: String, pub alasan: String, pub status: String,
+}
+#[derive(Deserialize)]
+pub struct CutiInput { pub karyawan_id: i32, pub jenis: String, pub tanggal_mulai: String, pub tanggal_selesai: String, pub alasan: Option<String> }
+#[derive(Deserialize)]
+pub struct StatusInput { pub status: String }
+
+// ---------- Payroll ----------
+#[derive(Serialize)]
+pub struct PayrollResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub periode: String,
+    pub gaji_pokok: i64, pub tunjangan: i64, pub bpjs_kesehatan: i64, pub bpjs_ketenagakerjaan: i64,
+    pub pph21: i64, pub gaji_bersih: i64, pub status: String,
+}
+#[derive(Deserialize)]
+pub struct GenerateInput { pub periode: String }
+
+// ---------- Rekrutmen ----------
+#[derive(Serialize)]
+pub struct LowonganResponse {
+    pub id: i32, pub posisi: String, pub divisi: String, pub penempatan: String, pub status: String, pub jumlah_kandidat: i64,
+}
+#[derive(Deserialize)]
+pub struct LowonganInput { pub posisi: String, pub divisi: String, pub penempatan: Option<String>, pub status: Option<String> }
+#[derive(Serialize)]
+pub struct KandidatResponse {
+    pub id: i32, pub nama: String, pub email: String, pub telepon: String, pub lowongan_id: i32,
+    pub posisi: String, pub tahap: String, pub waktu_wawancara: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct KandidatInput {
+    pub nama: String, pub email: String, pub telepon: Option<String>, pub lowongan_id: i32,
+    pub tahap: Option<String>, pub waktu_wawancara: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct TahapInput { pub tahap: String }
+
+// ---------- Kinerja ----------
+#[derive(Serialize)]
+pub struct KinerjaResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub periode: String, pub skor: i32, pub catatan: String,
+}
+#[derive(Deserialize)]
+pub struct KinerjaInput { pub karyawan_id: i32, pub periode: String, pub skor: i32, pub catatan: Option<String> }
+#[derive(Serialize)]
+pub struct RingkasanTim { pub divisi: String, pub rata_rata: f64, pub jumlah: i64 }
+
+// ---------- Dashboard ----------
+#[derive(Serialize)]
+pub struct GrafikItem { pub tanggal: String, pub hari: String, pub hadir: i64, pub terlambat: i64, pub izin: i64 }
+#[derive(Serialize)]
+pub struct OnboardingItem { pub id: i32, pub nama: String, pub tahap_persen: i32, pub tugas: String }
+#[derive(Serialize)]
+pub struct JadwalItem { pub id: i32, pub kandidat_nama: String, pub posisi: String, pub waktu: String }
+#[derive(Serialize)]
+pub struct DashboardResponse {
+    pub total_karyawan: i64, pub hadir_hari_ini: i64, pub sedang_cuti: i64, pub lowongan_aktif: i64,
+    pub pengajuan_menunggu_jumlah: i64, pub grafik_kehadiran: Vec<GrafikItem>,
+    pub onboarding: Vec<OnboardingItem>, pub persetujuan_menunggu: Vec<CutiResponse>,
+    pub jadwal_wawancara: Vec<JadwalItem>,
+}

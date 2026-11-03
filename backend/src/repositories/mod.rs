@@ -1,0 +1,22 @@
+//! Lapisan Repository — SATU-SATUNYA tempat query SeaORM/sqlx aplikasi.
+//! Handler dan Service tidak menulis query di sini; mereka memanggil
+//! fungsi Repository di bawah ini.
+pub mod absensi;
+pub mod cuti;
+pub mod dashboard;
+pub mod karyawan;
+pub mod kinerja;
+pub mod onboarding;
+pub mod payroll;
+pub mod rekrutmen;
+pub mod user;
+
+pub use absensi::AbsensiRepository;
+pub use cuti::CutiRepository;
+pub use dashboard::DashboardRepository;
+pub use karyawan::KaryawanRepository;
+pub use kinerja::KinerjaRepository;
+pub use onboarding::OnboardingRepository;
+pub use payroll::PayrollRepository;
+pub use rekrutmen::{KandidatRepository, LowonganRepository};
+pub use user::UserRepository;

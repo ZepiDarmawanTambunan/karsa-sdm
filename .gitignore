@@ -1,0 +1,27 @@
+# Env & rahasia — .env asli TIDAK PERNAH masuk repo (hanya .env.example)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Rust
+target/
+**/target/
+
+# Node / Next.js
+node_modules/
+**/node_modules/
+.next/
+**/.next/
+out/
+
+# Database lokal
+*.db
+*.db-shm
+*.db-wal
+
+# Log & OS
+*.log
+.DS_Store

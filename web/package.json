@@ -1,0 +1,1 @@
+{"dependencies":{"next":"^15.5.7","react":"19.1.0","react-dom":"19.1.0","zustand":"5.0.5"},"devDependencies":{"@types/node":"^22.0.0","@types/react":"^19.0.0","@types/react-dom":"^19.0.0","typescript":"^5.8.0"},"name":"karsa-sdm-web","private":true,"scripts":{"build":"next build","dev":"next dev","lint":"next lint","start":"next start"},"version":"0.1.0"}

@@ -1,0 +1,119 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
+import { api, asList, errMsg, type DashboardData } from "@/lib/api";
+
+export default function DashboardPage() {
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    try { setData(await api.get<DashboardData>("/dashboard")); setError(""); }
+    catch (e) { setError(errMsg(e)); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function putuskan(id: number, status: "Disetujui" | "Ditolak") {
+    try {
+      await api.put(`/cuti/${id}/status`, { status });
+      setNotice(`Pengajuan #${id} berhasil ${status === "Disetujui" ? "disetujui" : "ditolak"}.`);
+      load();
+    } catch (e) { setError(errMsg(e)); }
+  }
+
+  const maxBar = Math.max(1, ...(data?.grafik_kehadiran || []).map((g) => Math.max(g.hadir, g.terlambat, g.izin)));
+
+  return (
+    <AppShell>
+      <PageHead title="Dashboard" sub="Ringkasan SDM hari ini — sekilas, jelas, bergaya." />
+      <ErrorBox error={error} />
+      {notice && <div className="notice">✅ {notice}</div>}
+      {!data && !error && <p>Memuat data…</p>}
+      {data && (
+        <>
+          <div className="grid stats" style={{ marginBottom: 18 }}>
+            {[
+              { ico: "👥", num: data.total_karyawan, lbl: "Total Karyawan" },
+              { ico: "✅", num: data.hadir_hari_ini, lbl: "Hadir Hari Ini" },
+              { ico: "🌴", num: data.sedang_cuti, lbl: "Sedang Cuti" },
+              { ico: "🎯", num: data.lowongan_aktif, lbl: "Lowongan Aktif" },
+              { ico: "📬", num: data.pengajuan_menunggu_jumlah, lbl: "Pengajuan Menunggu" },
+            ].map((s) => (
+              <div className="card stat" key={s.lbl}>
+                <div className="ico">{s.ico}</div>
+                <div className="num">{s.num ?? 0}</div>
+                <div className="lbl">{s.lbl}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid two" style={{ marginBottom: 18 }}>
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>Grafik Kehadiran Mingguan</h2>
+              {asList(data.grafik_kehadiran).length === 0 ? <div className="empty">Belum ada data kehadiran.</div> : (
+                <>
+                  <div className="bars">
+                    {data.grafik_kehadiran.map((g, i) => (
+                      <div className="barcol" key={i}>
+                        <b>{g.hadir}</b>
+                        <div style={{ display: "flex", gap: 3, alignItems: "flex-end", height: 120 }}>
+                          <div className="bar" style={{ height: `${Math.max(4, (g.hadir / maxBar) * 110)}px`, width: 22 }} title={`Hadir: ${g.hadir}`} />
+                          <div className="bar late" style={{ height: `${Math.max(4, (g.terlambat / maxBar) * 110)}px`, width: 22 }} title={`Terlambat: ${g.terlambat}`} />
+                        </div>
+                        <small>{g.hari || g.tanggal}</small>
+                      </div>
+                    ))}
+                  </div>
+                  <p style={{ fontSize: 12.5, marginBottom: 0 }}>🟧 Hadir &nbsp; 🟨 Terlambat &nbsp; (izin tercatat di rekap Absensi)</p>
+                </>
+              )}
+            </div>
+
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>Onboarding Karyawan Baru</h2>
+              {asList(data.onboarding).length === 0 ? <div className="empty">Tidak ada onboarding berjalan.</div> :
+                data.onboarding.map((o) => (
+                  <div key={o.id} style={{ marginBottom: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                      <b>{o.nama}</b><span>{o.tahap_persen}%</span>
+                    </div>
+                    <div className="progress"><i style={{ width: `${o.tahap_persen}%` }} /></div>
+                    <small>{o.tugas}</small>
+                  </div>
+                ))}
+            </div>
+          </div>
+
+          <div className="grid two">
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>Persetujuan Menunggu</h2>
+              {asList(data.persetujuan_menunggu).length === 0 ? <div className="empty">Tidak ada pengajuan menunggu. 🎉</div> :
+                data.persetujuan_menunggu.map((c) => (
+                  <div key={c.id} style={{ borderBottom: "1.5px solid rgba(59,35,20,.18)", padding: "10px 0" }}>
+                    <b>{c.karyawan_nama || `Karyawan #${c.karyawan_id}`}</b> — {c.jenis}
+                    <div style={{ fontSize: 13 }}>{c.tanggal_mulai} s.d. {c.tanggal_selesai} • {c.alasan}</div>
+                    <div className="rowflex" style={{ marginTop: 7 }}>
+                      <button className="btn small olive" onClick={() => putuskan(c.id, "Disetujui")}>Setujui</button>
+                      <button className="btn small brick" onClick={() => putuskan(c.id, "Ditolak")}>Tolak</button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>Jadwal Wawancara</h2>
+              {asList(data.jadwal_wawancara).length === 0 ? <div className="empty">Tidak ada wawancara terjadwal.</div> :
+                data.jadwal_wawancara.map((w) => (
+                  <div key={w.id} style={{ borderBottom: "1.5px solid rgba(59,35,20,.18)", padding: "10px 0" }}>
+                    <b>{w.kandidat_nama}</b> — {w.posisi}
+                    <div style={{ fontSize: 13 }}>🕐 {w.waktu}</div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </>
+      )}
+    </AppShell>
+  );
+}

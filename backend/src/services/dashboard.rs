@@ -1,0 +1,77 @@
+//! Service dashboard: merakit respons dari Repository (semua angka
+//! dihitung dari DB, bukan hardcode).
+use crate::error::AppResult;
+use crate::models::*;
+use crate::repositories::*;
+use chrono::{Datelike, Duration, Local, Weekday};
+use sea_orm::DatabaseConnection;
+
+fn nama_hari(w: Weekday) -> &'static str {
+    match w {
+        Weekday::Mon => "Senin", Weekday::Tue => "Selasa", Weekday::Wed => "Rabu",
+        Weekday::Thu => "Kamis", Weekday::Fri => "Jumat", Weekday::Sat => "Sabtu",
+        Weekday::Sun => "Minggu",
+    }
+}
+
+pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardResponse> {
+    let dash = DashboardRepository::new(db.clone());
+    let cuti_repo = CutiRepository::new(db.clone());
+    let karyawan_repo = KaryawanRepository::new(db.clone());
+    let kandidat_repo = KandidatRepository::new(db.clone());
+    let lowongan_repo = LowonganRepository::new(db.clone());
+    let onboarding_repo = OnboardingRepository::new(db.clone());
+
+    let today = Local::now().date_naive();
+    let today_s = today.format("%Y-%m-%d").to_string();
+
+    let total_karyawan = dash.karyawan.count_all().await? as i64;
+    // Hadir hari ini = status Hadir + Terlambat pada tanggal hari ini.
+    let hadir_hari_ini = dash.absensi.count_on(&today_s, &["Hadir", "Terlambat"]).await? as i64;
+    let sedang_cuti = dash.karyawan.count_by_status("Cuti").await? as i64;
+    let lowongan_aktif = dash.lowongan.count_by_status("Aktif").await? as i64;
+    let menunggu = cuti_repo.list(Some("Menunggu")).await?;
+    let pengajuan_menunggu_jumlah = menunggu.len() as i64;
+
+    // Grafik 7 hari terakhir (termasuk hari ini), urut menaik.
+    let dari = today - Duration::days(6);
+    let rows = dash.absensi.list_between(&dari.format("%Y-%m-%d").to_string(), &today_s).await?;
+    let mut grafik = Vec::new();
+    for i in 0..7 {
+        let d = dari + Duration::days(i);
+        let ds = d.format("%Y-%m-%d").to_string();
+        let (mut h, mut t, mut iz) = (0i64, 0i64, 0i64);
+        for r in rows.iter().filter(|r| r.tanggal == ds) {
+            match r.status.as_str() { "Hadir" => h += 1, "Terlambat" => t += 1, "Izin" => iz += 1, _ => {} }
+        }
+        grafik.push(GrafikItem { tanggal: ds, hari: nama_hari(d.weekday()).to_string(), hadir: h, terlambat: t, izin: iz });
+    }
+
+    let mut persetujuan_menunggu = Vec::new();
+    for c in &menunggu {
+        let nama = karyawan_repo.find_by_id(c.karyawan_id).await?.map(|k| k.nama).unwrap_or_default();
+        persetujuan_menunggu.push(CutiResponse {
+            id: c.id, karyawan_id: c.karyawan_id, karyawan_nama: nama, jenis: c.jenis.clone(),
+            tanggal_mulai: c.tanggal_mulai.clone(), tanggal_selesai: c.tanggal_selesai.clone(),
+            alasan: c.alasan.clone(), status: c.status.clone(),
+        });
+    }
+
+    let onboarding = onboarding_repo.list().await?.into_iter()
+        .map(|o| OnboardingItem { id: o.id, nama: o.nama, tahap_persen: o.tahap_persen, tugas: o.tugas }).collect();
+
+    let mut jadwal_wawancara = Vec::new();
+    for k in kandidat_repo.list(None).await? {
+        if let Some(w) = &k.waktu_wawancara {
+            if w.starts_with(&today_s) {
+                let posisi = lowongan_repo.find_by_id(k.lowongan_id).await?.map(|l| l.posisi).unwrap_or_default();
+                jadwal_wawancara.push(JadwalItem { id: k.id, kandidat_nama: k.nama.clone(), posisi, waktu: w.clone() });
+            }
+        }
+    }
+
+    Ok(DashboardResponse {
+        total_karyawan, hadir_hari_ini, sedang_cuti, lowongan_aktif, pengajuan_menunggu_jumlah,
+        grafik_kehadiran: grafik, onboarding, persetujuan_menunggu, jadwal_wawancara,
+    })
+}
