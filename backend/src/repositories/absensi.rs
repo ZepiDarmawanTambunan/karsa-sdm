@@ -22,18 +22,25 @@ impl AbsensiRepository {
             .filter(absensi::Column::KaryawanId.eq(karyawan_id))
             .filter(absensi::Column::Tanggal.eq(tanggal)).one(&self.db).await
     }
-    pub async fn create(&self, karyawan_id: i32, tanggal: &str, jam_masuk: Option<String>, jam_keluar: Option<String>, status: &str, lembur_jam: f64) -> Result<absensi::Model, DbErr> {
+    /// Buat catatan absensi DENGAN snapshot nama/divisi karyawan saat
+    /// catatan dibuat (migrasi 002) — riwayat tidak berubah walau master
+    /// karyawan berpindah divisi/berganti nama sesudahnya.
+    pub async fn create(&self, karyawan_id: i32, tanggal: &str, jam_masuk: Option<String>, jam_keluar: Option<String>, status: &str, lembur_jam: f64, nama_snapshot: &str, divisi_snapshot: &str) -> Result<absensi::Model, DbErr> {
         absensi::ActiveModel {
             karyawan_id: Set(karyawan_id), tanggal: Set(tanggal.to_string()),
             jam_masuk: Set(jam_masuk), jam_keluar: Set(jam_keluar),
-            status: Set(status.to_string()), lembur_jam: Set(lembur_jam), ..Default::default()
+            status: Set(status.to_string()), lembur_jam: Set(lembur_jam),
+            nama_snapshot: Set(Some(nama_snapshot.to_string())), divisi_snapshot: Set(Some(divisi_snapshot.to_string())),
+            ..Default::default()
         }.insert(&self.db).await
     }
-    pub async fn checkout(&self, id: i32, jam_keluar: &str) -> Result<absensi::Model, DbErr> {
-        let m = absensi::Entity::find_by_id(id).one(&self.db).await?.expect("absensi ada");
+    /// Checkout: None bila baris tidak ada (tanpa panic/expect di jalur
+    /// request — pemanggil memetakan None ke 404).
+    pub async fn checkout(&self, id: i32, jam_keluar: &str) -> Result<Option<absensi::Model>, DbErr> {
+        let Some(m) = absensi::Entity::find_by_id(id).one(&self.db).await? else { return Ok(None) };
         let mut a: absensi::ActiveModel = m.into();
         a.jam_keluar = Set(Some(jam_keluar.to_string()));
-        a.update(&self.db).await
+        Ok(Some(a.update(&self.db).await?))
     }
     pub async fn count_on(&self, tanggal: &str, statuses: &[&str]) -> Result<u64, DbErr> {
         let mut cond = Condition::any();

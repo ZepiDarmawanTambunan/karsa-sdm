@@ -25,13 +25,26 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw e;
   }
   if (!res.ok) {
+    // Format error tunggal API: { error: { code, message } }.
     let msg = `Terjadi kesalahan (${res.status})`;
     try {
       const body = await res.json();
-      if (body?.error) msg = body.error;
+      if (typeof body?.error === "string") msg = body.error;
+      else if (body?.error?.message) msg = body.error.message;
       else if (body?.message) msg = body.message;
     } catch { /* abaikan */ }
-    if (res.status === 401) msg = "Sesi berakhir atau kredensial salah. Silakan login kembali.";
+    if (res.status === 401) {
+      if (path.startsWith("/auth/login")) {
+        msg = "Email atau kata sandi salah.";
+      } else {
+        // Sesi tidak valid/kedaluwarsa -> bersihkan sesi & kembali ke login.
+        msg = "Sesi berakhir. Silakan login kembali.";
+        useAuth.getState().logout();
+        if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+          window.location.href = "/login";
+        }
+      }
+    }
     throw new ApiError(msg);
   }
   if (res.status === 204) return undefined as T;
@@ -46,7 +59,6 @@ export const api = {
     request<T>(p, { method: "POST", body: body ? JSON.stringify(body) : undefined }),
   put: <T>(p: string, body?: unknown) =>
     request<T>(p, { method: "PUT", body: body ? JSON.stringify(body) : undefined }),
-  del: <T>(p: string) => request<T>(p, { method: "DELETE" }),
 };
 
 /** Unduh file dengan header Authorization (untuk ekspor CSV). */
@@ -92,15 +104,15 @@ export interface Karyawan {
   jabatan: string; status: string; tanggal_masuk: string; gaji_pokok: number;
 }
 export interface Absensi {
-  id: number; karyawan_id: number; karyawan_nama: string; tanggal: string;
+  id: number; karyawan_id: number; karyawan_nama: string; divisi: string; tanggal: string;
   jam_masuk: string; jam_keluar: string; status: string; lembur_jam: number;
 }
 export interface PengajuanCuti {
-  id: number; karyawan_id?: number; karyawan_nama?: string; jenis: string;
+  id: number; karyawan_id?: number; karyawan_nama?: string; divisi?: string; jenis: string;
   tanggal_mulai: string; tanggal_selesai: string; alasan: string; status: string;
 }
 export interface Payroll {
-  id: number; karyawan_nama: string; divisi: string; periode: string;
+  id: number; karyawan_nama: string; divisi: string; jabatan?: string; periode: string;
   gaji_pokok: number; tunjangan: number; bpjs_kesehatan: number;
   bpjs_ketenagakerjaan: number; pph21: number; gaji_bersih: number; status: string;
 }
@@ -110,7 +122,7 @@ export interface Kandidat {
   lowongan_id?: number; tahap: string;
 }
 export interface Kinerja {
-  id: number; karyawan_id?: number; karyawan_nama?: string; divisi?: string;
+  id: number; karyawan_id?: number; karyawan_nama?: string; divisi?: string; jabatan?: string;
   periode: string; skor: number; catatan: string;
 }
 export interface RingkasanTim { divisi: string; rata_rata: number; jumlah: number }

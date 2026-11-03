@@ -29,6 +29,11 @@ export default function CutiPage() {
 
   async function ajukan(e: React.FormEvent) {
     e.preventDefault();
+    // Validasi dasar di klien: rentang tanggal harus masuk akal.
+    if (form.tanggal_mulai && form.tanggal_selesai && form.tanggal_selesai < form.tanggal_mulai) {
+      setError("Tanggal selesai tidak boleh lebih awal dari tanggal mulai.");
+      return;
+    }
     try { await api.post("/cuti", form); setNotice("Pengajuan cuti terkirim."); setShowForm(false); load(); }
     catch (err) { setError(errMsg(err)); }
   }
@@ -59,7 +64,7 @@ export default function CutiPage() {
             <div className="formgrid">
               <div><label>Karyawan</label>
                 <select value={form.karyawan_id} onChange={(e) => setForm({ ...form, karyawan_id: Number(e.target.value) })}>
-                  {karyawan.map((k) => <option key={k.id} value={k.id}>{k.nama}</option>)}
+                  {karyawan.map((k) => <option key={k.id} value={k.id}>{k.nama}{k.status === "Nonaktif" ? " (Nonaktif)" : ""}</option>)}
                 </select>
               </div>
               <div><label>Jenis</label>
@@ -92,11 +97,11 @@ export default function CutiPage() {
         {list.length === 0 ? <div className="empty">Tidak ada pengajuan pada filter ini.</div> : (
           <div style={{ overflowX: "auto" }}>
             <table>
-              <thead><tr><th>Karyawan</th><th>Jenis</th><th>Mulai</th><th>Selesai</th><th>Alasan</th><th>Status</th>{!isKaryawan && <th>Aksi</th>}</tr></thead>
+              <thead><tr><th>Karyawan</th><th>Divisi</th><th>Jenis</th><th>Mulai</th><th>Selesai</th><th>Alasan</th><th>Status</th>{!isKaryawan && <th>Aksi</th>}</tr></thead>
               <tbody>
                 {list.map((c) => (
                   <tr key={c.id}>
-                    <td><b>{c.karyawan_nama || `#${c.karyawan_id}`}</b></td><td>{c.jenis}</td>
+                    <td><b>{c.karyawan_nama || `#${c.karyawan_id}`}</b></td><td>{c.divisi || "—"}</td><td>{c.jenis}</td>
                     <td>{c.tanggal_mulai}</td><td>{c.tanggal_selesai}</td><td>{c.alasan}</td>
                     <td><span className={`chip ${c.status === "Disetujui" ? "disetujui" : c.status === "Ditolak" ? "ditolak" : "menunggu"}`}>{c.status}</span></td>
                     {!isKaryawan && (

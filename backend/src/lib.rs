@@ -28,7 +28,15 @@ pub fn build_app(state: AppState) -> Router {
         .route("/auth/me", get(handlers::auth::me))
         .route("/dashboard", get(handlers::dashboard::dashboard))
         .route("/karyawan", get(handlers::karyawan::list).post(handlers::karyawan::create))
-        .route("/karyawan/:id", get(handlers::karyawan::get_one).put(handlers::karyawan::update).delete(handlers::karyawan::remove))
+        // PENTING: /karyawan/divisi SEBELUM /karyawan/:id agar tidak bentrok.
+        // TIDAK ADA route DELETE karyawan: yang berelasi tidak dihapus,
+        // melainkan dinonaktifkan lewat PUT /karyawan/:id/status.
+        .route("/karyawan/divisi", get(handlers::karyawan::divisi_list))
+        // DELETE karyawan secara eksplisit menjawab 405 dalam format
+        // error tunggal: karyawan berelasi TIDAK dihapus, dinonaktifkan.
+        .route("/karyawan/:id", get(handlers::karyawan::get_one).put(handlers::karyawan::update)
+            .delete(handlers::karyawan::hapus_tidak_didukung))
+        .route("/karyawan/:id/status", put(handlers::karyawan::update_status))
         .route("/absensi", get(handlers::absensi::list))
         .route("/absensi/checkin", post(handlers::absensi::checkin))
         .route("/absensi/checkout", post(handlers::absensi::checkout))
@@ -41,6 +49,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/payroll/generate", post(handlers::payroll::generate))
         .route("/payroll/:id/status", put(handlers::payroll::update_status))
         .route("/lowongan", get(handlers::rekrutmen::list_lowongan).post(handlers::rekrutmen::create_lowongan))
+        .route("/lowongan/:id", axum::routing::put(handlers::rekrutmen::update_lowongan))
         .route("/kandidat", get(handlers::rekrutmen::list_kandidat).post(handlers::rekrutmen::create_kandidat))
         .route("/kandidat/:id/tahap", put(handlers::rekrutmen::update_tahap))
         .route("/kinerja", get(handlers::kinerja::list).post(handlers::kinerja::create))
@@ -49,6 +58,10 @@ pub fn build_app(state: AppState) -> Router {
         .route("/health", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }));
 
     Router::new().nest("/api", api).layer(cors).with_state(state)
+        // Rute tak dikenal pun menjawab dengan format error tunggal.
+        .fallback(|| async {
+            crate::error::AppError::respons(axum::http::StatusCode::NOT_FOUND, "NOT_FOUND", "Alamat API tidak ditemukan.")
+        })
 }
 
 /// Bangun state + app dari DATABASE_URL: koneksi, migrasi berversi, seed.

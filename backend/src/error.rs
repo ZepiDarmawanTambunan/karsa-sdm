@@ -1,4 +1,24 @@
-use axum::{http::StatusCode, response::{IntoResponse, Response}, Json};
+//! Format error TUNGGAL untuk seluruh API. Setiap respons gagal — dari
+//! handler, validator, extractor body, rute tak dikenal (404), maupun
+//! metode salah (405) — memakai bentuk JSON yang sama persis:
+//!
+//! ```text
+//! { "error": { "code": "<KODE>", "message": "<pesan Bahasa Indonesia>" } }
+//! ```
+//!
+//! Kode yang dipakai: VALIDATION_ERROR (400), UNAUTHORIZED (401),
+//! FORBIDDEN (403), NOT_FOUND (404), METHOD_NOT_ALLOWED (405),
+//! CONFLICT (409), INTERNAL_ERROR (500).
+//! Kesalahan database/internal TIDAK PERNAH dibocorkan mentah ke klien:
+//! detailnya dicatat di log server (stderr) dan klien hanya menerima
+//! pesan umum. 500 hanya untuk kesalahan server sungguhan.
+use axum::{
+    async_trait,
+    extract::{FromRequest, Request},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
 use serde_json::json;
 
 #[derive(Debug)]
@@ -7,27 +27,42 @@ pub enum AppError {
     Unauthorized(String),
     Forbidden(String),
     NotFound(String),
+    Conflict(String),
     Db(sea_orm::DbErr),
     Internal(String),
 }
 impl AppError {
     pub fn bad(msg: impl Into<String>) -> Self { Self::BadRequest(msg.into()) }
     pub fn not_found(msg: impl Into<String>) -> Self { Self::NotFound(msg.into()) }
+    pub fn conflict(msg: impl Into<String>) -> Self { Self::Conflict(msg.into()) }
+    /// Bangun respons error JSON tunggal (dipakai juga oleh fallback rute).
+    pub fn respons(status: StatusCode, code: &str, message: &str) -> Response {
+        (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
+    }
 }
 impl From<sea_orm::DbErr> for AppError {
     fn from(e: sea_orm::DbErr) -> Self { Self::Db(e) }
 }
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (code, msg) = match self {
-            Self::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
-            Self::Unauthorized(m) => (StatusCode::UNAUTHORIZED, m),
-            Self::Forbidden(m) => (StatusCode::FORBIDDEN, m),
-            Self::NotFound(m) => (StatusCode::NOT_FOUND, m),
-            Self::Db(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("database: {e}")),
-            Self::Internal(m) => (StatusCode::INTERNAL_SERVER_ERROR, m),
+        let (code, kode, msg) = match self {
+            Self::BadRequest(m) => (StatusCode::BAD_REQUEST, "VALIDATION_ERROR", m),
+            Self::Unauthorized(m) => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED", m),
+            Self::Forbidden(m) => (StatusCode::FORBIDDEN, "FORBIDDEN", m),
+            Self::NotFound(m) => (StatusCode::NOT_FOUND, "NOT_FOUND", m),
+            Self::Conflict(m) => (StatusCode::CONFLICT, "CONFLICT", m),
+            Self::Db(e) => {
+                eprintln!("[karsa-api] kesalahan database: {e}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",
+                 "Terjadi kesalahan pada server. Silakan coba lagi; bila berlanjut, hubungi administrator.".to_string())
+            }
+            Self::Internal(m) => {
+                eprintln!("[karsa-api] kesalahan internal: {m}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",
+                 "Terjadi kesalahan pada server. Silakan coba lagi; bila berlanjut, hubungi administrator.".to_string())
+            }
         };
-        (code, Json(json!({ "error": msg }))).into_response()
+        Self::respons(code, kode, &msg)
     }
 }
 pub type AppResult<T> = Result<T, AppError>;
@@ -37,7 +72,29 @@ pub fn require_non_empty(v: &str, field: &str) -> AppResult<()> {
     Ok(())
 }
 pub fn require_email(v: &str) -> AppResult<()> {
-    require_non_empty(v, "email")?;
-    if !v.contains('@') { return Err(AppError::bad("email tidak valid: harus berisi @")); }
-    Ok(())
+    crate::services::validasi::validasi_email(v)
+}
+
+/// Extractor JSON yang memetakan body rusak/field hilang ke format error
+/// tunggal (400 VALIDATION_ERROR), menggantikan penolakan bawaan Axum
+/// yang berupa teks polos. Pesan untuk klien bersifat umum (tanpa detail
+/// internal serializer); penyebab teknis dicatat di log server.
+pub struct ValidJson<T>(pub T);
+
+#[async_trait]
+impl<S, T> FromRequest<S> for ValidJson<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned,
+{
+    type Rejection = AppError;
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(v)) => Ok(ValidJson(v)),
+            Err(e) => {
+                eprintln!("[karsa-api] body JSON ditolak: {e}");
+                Err(AppError::bad("Isi permintaan tidak valid: kirim JSON lengkap dengan semua field wajib bertipe benar."))
+            }
+        }
+    }
 }

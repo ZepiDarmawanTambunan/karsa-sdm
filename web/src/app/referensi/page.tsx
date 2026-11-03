@@ -21,6 +21,7 @@ export default function ReferensiPage() {
   return (
     <AppShell>
       <PageHead title="Referensi Desain" sub="Sumber inspirasi dan alasan di balik gaya KARSA SDM." />
+      <div className="notice" style={{ marginBottom: 18 }}>📌 Halaman referensi — kontennya memang statis (daftar referensi desain & palet warna), BUKAN data aplikasi. Seluruh data operasional KARSA (karyawan, divisi, absensi, cuti, payroll, rekrutmen, kinerja) diambil dinamis dari API/database.</div>
       <div className="rainbow" aria-hidden><i /><i /><i /><i /></div>
 
       <div className="grid two" style={{ marginBottom: 18 }}>

@@ -1,5 +1,6 @@
 use crate::auth::AuthUser;
-use crate::error::{require_non_empty, AppError, AppResult};
+use crate::error::{AppError, AppResult, ValidJson};
+use crate::services::validasi;
 use crate::models::{KinerjaInput, KinerjaResponse, RingkasanTim};
 use crate::repositories::{KaryawanRepository, KinerjaRepository};
 use crate::AppState;
@@ -15,21 +16,29 @@ pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<List
     let karyawan = KaryawanRepository::new(st.db.clone());
     let mut out = Vec::new();
     for k in repo.list(q.periode.as_deref()).await? {
-        let (nama, divisi) = match karyawan.find_by_id(k.karyawan_id).await? {
-            Some(m) => (m.nama, m.divisi), None => (String::new(), String::new()),
+        // Riwayat penilaian memakai SNAPSHOT (migrasi 002); fallback ke
+        // master hanya untuk baris lama tanpa snapshot.
+        let m = karyawan.find_by_id(k.karyawan_id).await?;
+        let ambil = |snap: &Option<String>, f: fn(&crate::entities::karyawan::Model) -> String| -> String {
+            match snap { Some(v) if !v.is_empty() => v.clone(), _ => m.as_ref().map(f).unwrap_or_default() }
         };
-        out.push(KinerjaResponse { id: k.id, karyawan_id: k.karyawan_id, karyawan_nama: nama, divisi, periode: k.periode, skor: k.skor, catatan: k.catatan });
+        out.push(KinerjaResponse {
+            id: k.id, karyawan_id: k.karyawan_id,
+            karyawan_nama: ambil(&k.nama_snapshot, |x| x.nama.clone()),
+            divisi: ambil(&k.divisi_snapshot, |x| x.divisi.clone()),
+            jabatan: ambil(&k.jabatan_snapshot, |x| x.jabatan.clone()),
+            periode: k.periode, skor: k.skor, catatan: k.catatan,
+        });
     }
     Ok(Json(out))
 }
-pub async fn create(State(st): State<AppState>, _u: AuthUser, Json(body): Json<KinerjaInput>) -> AppResult<Json<KinerjaResponse>> {
-    require_non_empty(&body.periode, "periode")?;
-    if !(0..=100).contains(&body.skor) { return Err(AppError::bad("skor harus 0-100")); }
+pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KinerjaInput>) -> AppResult<Json<KinerjaResponse>> {
+    validasi::validasi_kinerja(&body)?;
     let karyawan = KaryawanRepository::new(st.db.clone());
     let m = karyawan.find_by_id(body.karyawan_id).await?.ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
     let repo = KinerjaRepository::new(st.db.clone());
-    let k = repo.create(&body).await?;
-    Ok(Json(KinerjaResponse { id: k.id, karyawan_id: k.karyawan_id, karyawan_nama: m.nama, divisi: m.divisi, periode: k.periode, skor: k.skor, catatan: k.catatan }))
+    let k = repo.create(&body, &m.nama, &m.divisi, &m.jabatan).await?;
+    Ok(Json(KinerjaResponse { id: k.id, karyawan_id: k.karyawan_id, karyawan_nama: m.nama, divisi: m.divisi, jabatan: m.jabatan, periode: k.periode, skor: k.skor, catatan: k.catatan }))
 }
 /// Ringkasan rata-rata skor per divisi (agregasi dihitung dari data Repository).
 pub async fn ringkasan_tim(State(st): State<AppState>, _u: AuthUser) -> AppResult<Json<Vec<RingkasanTim>>> {
@@ -37,8 +46,14 @@ pub async fn ringkasan_tim(State(st): State<AppState>, _u: AuthUser) -> AppResul
     let karyawan = KaryawanRepository::new(st.db.clone());
     let mut agg: BTreeMap<String, (i64, i64)> = BTreeMap::new();
     for k in repo.list(None).await? {
-        if let Some(m) = karyawan.find_by_id(k.karyawan_id).await? {
-            let e = agg.entry(m.divisi).or_insert((0, 0));
+        // Ringkasan tim mengelompokkan berdasar divisi SNAPSHOT penilaian
+        // (konsisten dengan daftar riwayatnya), fallback master bila kosong.
+        let divisi = match &k.divisi_snapshot {
+            Some(d) if !d.is_empty() => Some(d.clone()),
+            _ => karyawan.find_by_id(k.karyawan_id).await?.map(|m| m.divisi),
+        };
+        if let Some(divisi) = divisi {
+            let e = agg.entry(divisi).or_insert((0, 0));
             e.0 += k.skor as i64; e.1 += 1;
         }
     }

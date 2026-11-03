@@ -1,5 +1,6 @@
 use crate::auth::AuthUser;
-use crate::error::{require_non_empty, AppError, AppResult};
+use crate::error::{AppError, AppResult, ValidJson};
+use crate::services::validasi;
 use crate::handlers::nama_karyawan;
 use crate::models::{CutiInput, CutiResponse, StatusInput};
 use crate::repositories::{CutiRepository, KaryawanRepository};
@@ -11,8 +12,12 @@ use serde::Deserialize;
 pub struct ListQuery { pub status: Option<String> }
 
 async fn resp(st: &AppState, c: crate::entities::cuti::Model) -> CutiResponse {
+    // Nama/divisi dari SNAPSHOT baris cuti (migrasi 002); fallback master
+    // hanya untuk baris sangat lama tanpa snapshot.
+    let nama = match &c.nama_snapshot { Some(n) if !n.is_empty() => n.clone(), _ => nama_karyawan(st, c.karyawan_id).await };
+    let divisi = match &c.divisi_snapshot { Some(d) if !d.is_empty() => d.clone(), _ => KaryawanRepository::new(st.db.clone()).find_by_id(c.karyawan_id).await.ok().flatten().map(|k| k.divisi).unwrap_or_default() };
     CutiResponse {
-        karyawan_nama: nama_karyawan(&st, c.karyawan_id).await,
+        karyawan_nama: nama, divisi,
         id: c.id, karyawan_id: c.karyawan_id, jenis: c.jenis, tanggal_mulai: c.tanggal_mulai,
         tanggal_selesai: c.tanggal_selesai, alasan: c.alasan, status: c.status,
     }
@@ -25,25 +30,28 @@ pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<List
     Ok(Json(out))
 }
 
-pub async fn create(State(st): State<AppState>, _u: AuthUser, Json(body): Json<CutiInput>) -> AppResult<Json<CutiResponse>> {
-    require_non_empty(&body.jenis, "jenis")?;
-    require_non_empty(&body.tanggal_mulai, "tanggal_mulai")?;
-    require_non_empty(&body.tanggal_selesai, "tanggal_selesai")?;
-    KaryawanRepository::new(st.db.clone()).find_by_id(body.karyawan_id).await?
+pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<CutiInput>) -> AppResult<Json<CutiResponse>> {
+    // Validator Service dulu (termasuk konsistensi rentang tanggal),
+    // baru cek relasi karyawan (tidak ditemukan -> 404 NOT_FOUND).
+    validasi::validasi_cuti(&body)?;
+    let k = KaryawanRepository::new(st.db.clone()).find_by_id(body.karyawan_id).await?
         .ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
+    // Karyawan Nonaktif tidak dapat mengajukan cuti baru (riwayat cuti
+    // lamanya tetap tersimpan dan tampil).
+    if k.status == "Nonaktif" {
+        return Err(AppError::bad("karyawan berstatus Nonaktif tidak dapat mengajukan cuti baru; aktifkan kembali terlebih dahulu"));
+    }
     let repo = CutiRepository::new(st.db.clone());
-    let c = repo.create(body.karyawan_id, &body.jenis, &body.tanggal_mulai, &body.tanggal_selesai, body.alasan.as_deref().unwrap_or("")).await?;
+    let c = repo.create(body.karyawan_id, &body.jenis, &body.tanggal_mulai, &body.tanggal_selesai, body.alasan.as_deref().unwrap_or(""), &k.nama, &k.divisi).await?;
     Ok(Json(resp(&st, c).await))
 }
 
 /// Hanya Admin HR / Manajer yang boleh mengubah status cuti (403 untuk Karyawan).
-pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>, Json(body): Json<StatusInput>) -> AppResult<Json<CutiResponse>> {
+pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<StatusInput>) -> AppResult<Json<CutiResponse>> {
     if user.peran != "Admin HR" && user.peran != "Manajer" {
         return Err(AppError::Forbidden("hanya Admin HR atau Manajer yang boleh mengubah status cuti".into()));
     }
-    if !["Menunggu", "Disetujui", "Ditolak"].contains(&body.status.as_str()) {
-        return Err(AppError::bad("status harus Menunggu/Disetujui/Ditolak"));
-    }
+    validasi::validasi_status_cuti(&body.status)?;
     let repo = CutiRepository::new(st.db.clone());
     let c = repo.update_status(id, &body.status).await?.ok_or_else(|| AppError::not_found("cuti tidak ditemukan"))?;
     Ok(Json(resp(&st, c).await))

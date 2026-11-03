@@ -59,7 +59,7 @@ export default function AbsensiPage() {
           <div style={{ flex: 1, minWidth: 220 }}>
             <label>Karyawan</label>
             <select value={selected} onChange={(e) => setSelected(Number(e.target.value))}>
-              {karyawan.map((k) => <option key={k.id} value={k.id}>{k.nama} — {k.divisi}</option>)}
+              {karyawan.map((k) => <option key={k.id} value={k.id}>{k.nama} — {k.divisi}{k.status === "Nonaktif" ? " (Nonaktif)" : ""}</option>)}
             </select>
           </div>
           <button className="btn olive" onClick={() => aksi("checkin")}>⏰ Check-in</button>
@@ -72,11 +72,11 @@ export default function AbsensiPage() {
         {list.length === 0 ? <div className="empty">Belum ada catatan absensi.</div> : (
           <div style={{ overflowX: "auto" }}>
             <table>
-              <thead><tr><th>Tanggal</th><th>Karyawan</th><th>Jam Masuk</th><th>Jam Keluar</th><th>Status</th><th>Lembur (jam)</th></tr></thead>
+              <thead><tr><th>Tanggal</th><th>Karyawan</th><th>Divisi</th><th>Jam Masuk</th><th>Jam Keluar</th><th>Status</th><th>Lembur (jam)</th></tr></thead>
               <tbody>
                 {list.map((a) => (
                   <tr key={a.id}>
-                    <td>{a.tanggal}</td><td><b>{a.karyawan_nama}</b></td>
+                    <td>{a.tanggal}</td><td><b>{a.karyawan_nama}</b></td><td>{a.divisi}</td>
                     <td>{a.jam_masuk || "—"}</td><td>{a.jam_keluar || "—"}</td>
                     <td><span className={`chip ${chipClass(a.status)}`}>{a.status}</span></td>
                     <td>{a.lembur_jam ?? 0}</td>

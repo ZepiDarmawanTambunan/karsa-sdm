@@ -12,6 +12,8 @@ pub struct Model {
     pub lowongan_id: i32,
     pub tahap: String,
     pub waktu_wawancara: Option<String>,
+    // Snapshot judul (posisi) lowongan saat kandidat melamar (migrasi 002).
+    pub posisi_snapshot: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

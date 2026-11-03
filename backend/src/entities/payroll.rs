@@ -15,6 +15,11 @@ pub struct Model {
     pub pph21: i64,
     pub gaji_bersih: i64,
     pub status: String,
+    // Snapshot master saat payroll dibuat (migrasi 002) — riwayat tidak
+    // berubah walau data master karyawan berubah sesudahnya.
+    pub nama_snapshot: Option<String>,
+    pub divisi_snapshot: Option<String>,
+    pub jabatan_snapshot: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

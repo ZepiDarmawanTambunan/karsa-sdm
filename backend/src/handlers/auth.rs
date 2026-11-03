@@ -1,11 +1,11 @@
 use crate::auth::{create_token, verify_password, AuthUser};
-use crate::error::{require_email, require_non_empty, AppError, AppResult};
+use crate::error::{require_email, require_non_empty, AppError, AppResult, ValidJson};
 use crate::models::{LoginRequest, LoginResponse, UserPublic};
 use crate::repositories::UserRepository;
 use crate::AppState;
 use axum::{extract::State, Json};
 
-pub async fn login(State(st): State<AppState>, Json(body): Json<LoginRequest>) -> AppResult<Json<LoginResponse>> {
+pub async fn login(State(st): State<AppState>, ValidJson(body): ValidJson<LoginRequest>) -> AppResult<Json<LoginResponse>> {
     require_email(&body.email)?;
     require_non_empty(&body.password, "password")?;
     let repo = UserRepository::new(st.db.clone());

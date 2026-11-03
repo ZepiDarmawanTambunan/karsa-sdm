@@ -25,7 +25,10 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
     let today = Local::now().date_naive();
     let today_s = today.format("%Y-%m-%d").to_string();
 
-    let total_karyawan = dash.karyawan.count_all().await? as i64;
+    // Total karyawan = karyawan yang BUKAN Nonaktif (Aktif + Cuti).
+    // Karyawan Nonaktif tidak dihitung: ia sudah tidak bekerja aktif,
+    // walau baris & riwayatnya tetap tersimpan dan bisa dilihat.
+    let total_karyawan = dash.karyawan.count_selain_nonaktif().await? as i64;
     // Hadir hari ini = status Hadir + Terlambat pada tanggal hari ini.
     let hadir_hari_ini = dash.absensi.count_on(&today_s, &["Hadir", "Terlambat"]).await? as i64;
     let sedang_cuti = dash.karyawan.count_by_status("Cuti").await? as i64;
@@ -51,7 +54,8 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
     for c in &menunggu {
         let nama = karyawan_repo.find_by_id(c.karyawan_id).await?.map(|k| k.nama).unwrap_or_default();
         persetujuan_menunggu.push(CutiResponse {
-            id: c.id, karyawan_id: c.karyawan_id, karyawan_nama: nama, jenis: c.jenis.clone(),
+            id: c.id, karyawan_id: c.karyawan_id, karyawan_nama: c.nama_snapshot.clone().filter(|n| !n.is_empty()).unwrap_or(nama),
+            divisi: c.divisi_snapshot.clone().unwrap_or_default(), jenis: c.jenis.clone(),
             tanggal_mulai: c.tanggal_mulai.clone(), tanggal_selesai: c.tanggal_selesai.clone(),
             alasan: c.alasan.clone(), status: c.status.clone(),
         });

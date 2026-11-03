@@ -12,6 +12,9 @@ pub struct Model {
     pub jam_keluar: Option<String>,
     pub status: String,
     pub lembur_jam: f64,
+    // Snapshot nama/divisi karyawan saat catatan dibuat (migrasi 002).
+    pub nama_snapshot: Option<String>,
+    pub divisi_snapshot: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

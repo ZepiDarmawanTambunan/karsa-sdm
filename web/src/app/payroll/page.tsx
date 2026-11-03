@@ -30,7 +30,7 @@ export default function PayrollPage() {
 
   return (
     <AppShell>
-      <PageHead title="Payroll" sub="Penggajian bulanan lengkap dengan BPJS & PPh 21." />
+      <PageHead title="Payroll" sub="Penggajian bulanan lengkap dengan BPJS & PPh 21. Slip menampilkan snapshot saat payroll dibuat — tidak berubah walau data karyawan berubah sesudahnya." />
       <ErrorBox error={error} />
       {notice && <div className="notice">✅ {notice}</div>}
 
@@ -81,6 +81,7 @@ export default function PayrollPage() {
               <tbody>
                 <tr><td>Nama Karyawan</td><td><b>{slip.karyawan_nama}</b></td></tr>
                 <tr><td>Divisi</td><td>{slip.divisi}</td></tr>
+                <tr><td>Jabatan</td><td>{slip.jabatan || "—"}</td></tr>
                 <tr><td>Gaji Pokok</td><td>{rupiah(slip.gaji_pokok)}</td></tr>
                 <tr><td>Tunjangan</td><td>{rupiah(slip.tunjangan)}</td></tr>
                 <tr><td>Potongan BPJS Kesehatan</td><td>-{rupiah(slip.bpjs_kesehatan)}</td></tr>

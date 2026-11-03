@@ -37,14 +37,14 @@ pub fn dialect_of(database_url: &str) -> Dialect {
 /// Daftar migrasi berversi per dialek, berurutan. Tambahkan entri baru
 /// di akhir untuk migrasi berikutnya (jangan ubah isi migrasi yang
 /// sudah terapan); setiap versi wajib punya padanan di kedua dialek.
-pub const MIGRATIONS_MYSQL: &[(&str, &str)] = &[(
-    "001_init",
-    include_str!("../migrations/mysql/001_init.sql"),
-)];
-pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[(
-    "001_init",
-    include_str!("../migrations/sqlite/001_init.sql"),
-)];
+pub const MIGRATIONS_MYSQL: &[(&str, &str)] = &[
+    ("001_init", include_str!("../migrations/mysql/001_init.sql")),
+    ("002_snapshot", include_str!("../migrations/mysql/002_snapshot.sql")),
+];
+pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[
+    ("001_init", include_str!("../migrations/sqlite/001_init.sql")),
+    ("002_snapshot", include_str!("../migrations/sqlite/002_snapshot.sql")),
+];
 
 fn migrations_for(d: Dialect) -> &'static [(&'static str, &'static str)] {
     match d {

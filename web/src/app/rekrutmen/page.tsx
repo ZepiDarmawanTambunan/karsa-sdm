@@ -69,7 +69,7 @@ export default function RekrutmenPage() {
             <div className="formgrid">
               <div><label>Nama</label><input required value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></div>
               <div><label>Lowongan Dilamar</label><select required value={form.lowongan_id || (lowongan[0]?.id ?? 0)} onChange={(e) => setForm({ ...form, lowongan_id: Number(e.target.value) })}>{lowongan.map((l) => <option key={l.id} value={l.id}>{l.posisi || l.judul || `Lowongan #${l.id}`}</option>)}</select></div>
-              <div><label>Email</label><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+              <div><label>Email</label><input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
               <div><label>Telepon</label><input value={form.telepon} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></div>
             </div>
             <div className="rowflex" style={{ marginTop: 14 }}>

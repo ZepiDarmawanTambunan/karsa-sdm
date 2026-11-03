@@ -51,7 +51,7 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
             if k.status.as_deref() == Some("Nonaktif") { continue; }
             let kid = ids[idx];
             if k.status.as_deref() == Some("Cuti") {
-                absensi.create(kid, &ds, None, None, "Izin", 0.0).await?;
+                absensi.create(kid, &ds, None, None, "Izin", 0.0, &k.nama, &k.divisi).await?;
                 continue;
             }
             let pola = (idx as i64 + offset) % 10;
@@ -63,7 +63,7 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
                 _ => ("Hadir", Some("07:58".to_string()), 0.0),
             };
             let keluar = if masuk.is_some() { Some("17:00".to_string()) } else { None };
-            absensi.create(kid, &ds, masuk, keluar, status, lembur).await?;
+            absensi.create(kid, &ds, masuk, keluar, status, lembur, &k.nama, &k.divisi).await?;
         }
     }
 
@@ -71,11 +71,11 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
     let cuti = CutiRepository::new(db.clone());
     let mulai = today.format("%Y-%m-%d").to_string();
     let selesai = (today + Duration::days(2)).format("%Y-%m-%d").to_string();
-    cuti.create(ids[8], "Cuti Tahunan", &mulai, &selesai, "Liburan keluarga").await?; // Maya — akan disetujui di bawah
-    cuti.create(ids[4], "Cuti Tahunan", &mulai, &selesai, "Mudik ke kampung halaman").await?; // Siti — Menunggu
-    cuti.create(ids[6], "Izin Sakit", &mulai, &mulai, "Demam, istirahat di rumah").await?; // Fitri — Menunggu
-    cuti.create(ids[3], "Cuti Tahunan", &mulai, &selesai, "Acara keluarga").await?; // Andi — Disetujui
-    cuti.create(ids[7], "Cuti Pribadi", &mulai, &mulai, "Urusan pribadi").await?; // Rizky — Ditolak
+    cuti.create(ids[8], "Cuti Tahunan", &mulai, &selesai, "Liburan keluarga", &data[8].nama, &data[8].divisi).await?; // Maya — akan disetujui di bawah
+    cuti.create(ids[4], "Cuti Tahunan", &mulai, &selesai, "Mudik ke kampung halaman", &data[4].nama, &data[4].divisi).await?; // Siti — Menunggu
+    cuti.create(ids[6], "Izin Sakit", &mulai, &mulai, "Demam, istirahat di rumah", &data[6].nama, &data[6].divisi).await?; // Fitri — Menunggu
+    cuti.create(ids[3], "Cuti Tahunan", &mulai, &selesai, "Acara keluarga", &data[3].nama, &data[3].divisi).await?; // Andi — Disetujui
+    cuti.create(ids[7], "Cuti Pribadi", &mulai, &mulai, "Urusan pribadi", &data[7].nama, &data[7].divisi).await?; // Rizky — Ditolak
     let all = cuti.list(None).await?;
     if let Some(c) = all.get(0) { cuti.update_status(c.id, "Disetujui").await?; }
     if let Some(c) = all.get(3) { cuti.update_status(c.id, "Disetujui").await?; }
@@ -98,15 +98,15 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
     }
     let today_s = today.format("%Y-%m-%d").to_string();
     // Kandidat tersebar di semua tahap; dua wawancara hari ini.
-    kandidat.create_full("Fajar Ramadhan", "fajar.ramadhan@mail.id", "081300000001", low_ids[0], "Melamar", None).await?;
-    kandidat.create_full("Intan Permata", "intan.permata@mail.id", "081300000002", low_ids[0], "Screening", None).await?;
-    kandidat.create_full("Rudi Hartono", "rudi.hartono@mail.id", "081300000003", low_ids[0], "Wawancara", Some(format!("{today_s} 10:00"))).await?;
-    kandidat.create_full("Wulan Dari", "wulan.dari@mail.id", "081300000004", low_ids[1], "Wawancara", Some(format!("{today_s} 13:30"))).await?;
-    kandidat.create_full("Hendra Wijaya", "hendra.wijaya@mail.id", "081300000005", low_ids[1], "Offering", None).await?;
-    kandidat.create_full("Putri Ayu", "putri.ayu@mail.id", "081300000006", low_ids[2], "Diterima", None).await?;
-    kandidat.create_full("Yoga Pratama", "yoga.pratama@mail.id", "081300000007", low_ids[2], "Ditolak", None).await?;
-    kandidat.create_full("Sari Melati", "sari.melati@mail.id", "081300000008", low_ids[3], "Melamar", None).await?;
-    kandidat.create_full("Bima Aditya", "bima.aditya@mail.id", "081300000009", low_ids[3], "Screening", None).await?;
+    kandidat.create_full("Fajar Ramadhan", "fajar.ramadhan@mail.id", "081300000001", low_ids[0], "Melamar", None, low_data[0].0).await?;
+    kandidat.create_full("Intan Permata", "intan.permata@mail.id", "081300000002", low_ids[0], "Screening", None, low_data[0].0).await?;
+    kandidat.create_full("Rudi Hartono", "rudi.hartono@mail.id", "081300000003", low_ids[0], "Wawancara", Some(format!("{today_s} 10:00")), low_data[0].0).await?;
+    kandidat.create_full("Wulan Dari", "wulan.dari@mail.id", "081300000004", low_ids[1], "Wawancara", Some(format!("{today_s} 13:30")), low_data[1].0).await?;
+    kandidat.create_full("Hendra Wijaya", "hendra.wijaya@mail.id", "081300000005", low_ids[1], "Offering", None, low_data[1].0).await?;
+    kandidat.create_full("Putri Ayu", "putri.ayu@mail.id", "081300000006", low_ids[2], "Diterima", None, low_data[2].0).await?;
+    kandidat.create_full("Yoga Pratama", "yoga.pratama@mail.id", "081300000007", low_ids[2], "Ditolak", None, low_data[2].0).await?;
+    kandidat.create_full("Sari Melati", "sari.melati@mail.id", "081300000008", low_ids[3], "Melamar", None, low_data[3].0).await?;
+    kandidat.create_full("Bima Aditya", "bima.aditya@mail.id", "081300000009", low_ids[3], "Screening", None, low_data[3].0).await?;
 
     // Kinerja periode berjalan untuk karyawan aktif.
     let kinerja = KinerjaRepository::new(db.clone());
@@ -115,7 +115,7 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
         if k.status.as_deref() == Some("Nonaktif") { continue; }
         let skor = 72 + ((idx * 7) % 24) as i32;
         let i = crate::models::KinerjaInput { karyawan_id: ids[idx], periode: periode.clone(), skor, catatan: Some("Kinerja periode berjalan".into()) };
-        kinerja.create(&i).await?;
+        kinerja.create(&i, &k.nama, &k.divisi, &k.jabatan).await?;
     }
 
     // Onboarding 3 orang.

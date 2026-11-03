@@ -2,12 +2,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
 import { api, asList, errMsg, rupiah, type Karyawan } from "@/lib/api";
+import { useAuth } from "@/store/auth";
 
-const DIVISI = ["Produksi", "Pemasaran", "Keuangan", "Teknologi", "Operasional"];
-const EMPTY: Partial<Karyawan> = { nama: "", email: "", telepon: "", divisi: "Produksi", jabatan: "", status: "Aktif", tanggal_masuk: "", gaji_pokok: 0 };
+// Status karyawan adalah ENUM domain tetap (bukan data) — daftar divisi
+// TIDAK lagi hardcode: dimuat dinamis dari GET /karyawan/divisi (distinct
+// divisi yang benar-benar ada di tabel karyawan).
+const STATUS = ["Aktif", "Cuti", "Nonaktif"];
+const EMPTY: Partial<Karyawan> = { nama: "", email: "", telepon: "", divisi: "", jabatan: "", status: "Aktif", tanggal_masuk: "", gaji_pokok: 0 };
 
 export default function KaryawanPage() {
+  const user = useAuth((s) => s.user);
+  const isAdminHR = (user?.peran || "") === "Admin HR";
   const [list, setList] = useState<Karyawan[]>([]);
+  const [divisiList, setDivisiList] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [divisi, setDivisi] = useState("");
   const [status, setStatus] = useState("");
@@ -15,6 +22,11 @@ export default function KaryawanPage() {
   const [notice, setNotice] = useState("");
   const [form, setForm] = useState<Partial<Karyawan> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadDivisi = useCallback(async () => {
+    try { setDivisiList(asList<string>(await api.get("/karyawan/divisi"))); }
+    catch { /* daftar divisi gagal dimuat: filter tetap bisa dipakai apa adanya */ }
+  }, []);
 
   const load = useCallback(async (q = search, d = divisi, s = status) => {
     const params = new URLSearchParams();
@@ -26,7 +38,7 @@ export default function KaryawanPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [divisi, status]);
 
-  useEffect(() => { load("", "", ""); }, []); // muat awal
+  useEffect(() => { load("", "", ""); loadDivisi(); }, []); // muat awal
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => load(search, divisi, status), 350); // debounce pencarian — nilai filter diteruskan eksplisit agar tidak stale
@@ -36,18 +48,36 @@ export default function KaryawanPage() {
   async function simpan(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
+    // Validasi dasar di klien sebelum kirim (API tetap validator utama).
+    if (!(form.nama || "").trim()) { setError("Nama wajib diisi."); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email || "")) { setError("Format email tidak valid (contoh: nama@perusahaan.id)."); return; }
+    if (!(form.divisi || "").trim()) { setError("Divisi wajib diisi — pilih dari daftar atau ketik divisi baru."); return; }
+    if (Number(form.gaji_pokok || 0) <= 0) { setError("Gaji pokok harus lebih besar dari 0."); return; }
     const payload = { ...form, gaji_pokok: Number(form.gaji_pokok || 0) };
     try {
       if (form.id) { await api.put(`/karyawan/${form.id}`, payload); setNotice("Data karyawan diperbarui."); }
       else { await api.post("/karyawan", payload); setNotice("Karyawan baru ditambahkan."); }
-      setForm(null); load(search, divisi, status);
+      setForm(null); load(search, divisi, status); loadDivisi();
     } catch (err) { setError(errMsg(err)); }
   }
 
-  async function hapus(k: Karyawan) {
-    if (!window.confirm(`Hapus karyawan "${k.nama}"? Tindakan ini tidak dapat dibatalkan.`)) return;
-    try { await api.del(`/karyawan/${k.id}`); setNotice(`Karyawan "${k.nama}" dihapus.`); load(search, divisi, status); }
-    catch (err) { setError(errMsg(err)); }
+  // Karyawan TIDAK dihapus — yang berelasi dinonaktifkan agar seluruh
+  // riwayatnya (absensi, cuti, payroll, kinerja) tetap tersimpan.
+  async function ubahStatus(k: Karyawan, statusBaru: "Aktif" | "Nonaktif") {
+    if (statusBaru === "Nonaktif") {
+      const ok = window.confirm(
+        `Nonaktifkan karyawan "${k.nama}"?\n\nData & seluruh riwayatnya (absensi, cuti, payroll, kinerja) TETAP tersimpan dan bisa dilihat. ` +
+        `Selama Nonaktif: tidak dihitung dalam total karyawan dashboard, tidak masuk generate payroll, dan tidak bisa check-in atau mengajukan cuti. ` +
+        `Karyawan dapat diaktifkan kembali kapan saja.`);
+      if (!ok) return;
+    }
+    try {
+      await api.put(`/karyawan/${k.id}/status`, { status: statusBaru });
+      setNotice(statusBaru === "Nonaktif"
+        ? `Karyawan "${k.nama}" dinonaktifkan. Riwayatnya tetap tersimpan.`
+        : `Karyawan "${k.nama}" diaktifkan kembali.`);
+      load(search, divisi, status);
+    } catch (err) { setError(errMsg(err)); }
   }
 
   return (
@@ -68,14 +98,14 @@ export default function KaryawanPage() {
             <label>Divisi</label>
             <select value={divisi} onChange={(e) => setDivisi(e.target.value)}>
               <option value="">Semua Divisi</option>
-              {DIVISI.map((d) => <option key={d}>{d}</option>)}
+              {divisiList.map((d) => <option key={d}>{d}</option>)}
             </select>
           </div>
           <div>
             <label>Status</label>
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">Semua Status</option>
-              <option>Aktif</option><option>Cuti</option><option>Nonaktif</option>
+              {STATUS.map((s) => <option key={s}>{s}</option>)}
             </select>
           </div>
         </div>
@@ -94,7 +124,9 @@ export default function KaryawanPage() {
                     <td>
                       <div className="rowflex">
                         <button className="btn small mustard" onClick={() => setForm({ ...k })}>Edit</button>
-                        <button className="btn small brick" onClick={() => hapus(k)}>Hapus</button>
+                        {isAdminHR && (k.status === "Nonaktif"
+                          ? <button className="btn small olive" onClick={() => ubahStatus(k, "Aktif")}>Aktifkan</button>
+                          : <button className="btn small brick" onClick={() => ubahStatus(k, "Nonaktif")}>Nonaktifkan</button>)}
                       </div>
                     </td>
                   </tr>
@@ -103,6 +135,7 @@ export default function KaryawanPage() {
             </table>
           </div>
         )}
+        {!isAdminHR && <p style={{ fontSize: 13 }}>Mengaktifkan/menonaktifkan karyawan hanya dapat dilakukan Admin HR.</p>}
       </div>
 
       {form && (
@@ -114,19 +147,20 @@ export default function KaryawanPage() {
                 <div className="full"><label>Nama Lengkap</label><input required value={form.nama || ""} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></div>
                 <div><label>Email</label><input type="email" required value={form.email || ""} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
                 <div><label>Telepon</label><input value={form.telepon || ""} onChange={(e) => setForm({ ...form, telepon: e.target.value })} /></div>
-                <div><label>Divisi</label>
-                  <select value={form.divisi || "Operasional"} onChange={(e) => setForm({ ...form, divisi: e.target.value })}>
-                    {DIVISI.map((d) => <option key={d}>{d}</option>)}
-                  </select>
+                <div><label>Divisi (pilih atau ketik baru)</label>
+                  <input list="daftar-divisi" required value={form.divisi || ""} onChange={(e) => setForm({ ...form, divisi: e.target.value })} placeholder="Pilih / ketik divisi…" />
+                  <datalist id="daftar-divisi">
+                    {divisiList.map((d) => <option key={d} value={d} />)}
+                  </datalist>
                 </div>
-                <div><label>Jabatan</label><input value={form.jabatan || ""} onChange={(e) => setForm({ ...form, jabatan: e.target.value })} /></div>
+                <div><label>Jabatan</label><input required value={form.jabatan || ""} onChange={(e) => setForm({ ...form, jabatan: e.target.value })} /></div>
                 <div><label>Status</label>
                   <select value={form.status || "Aktif"} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                    <option>Aktif</option><option>Cuti</option><option>Nonaktif</option>
+                    {STATUS.map((s) => <option key={s}>{s}</option>)}
                   </select>
                 </div>
-                <div><label>Tanggal Masuk</label><input type="date" value={form.tanggal_masuk || ""} onChange={(e) => setForm({ ...form, tanggal_masuk: e.target.value })} /></div>
-                <div className="full"><label>Gaji Pokok (Rp)</label><input type="number" min={0} value={form.gaji_pokok ?? 0} onChange={(e) => setForm({ ...form, gaji_pokok: Number(e.target.value) })} /></div>
+                <div><label>Tanggal Masuk</label><input type="date" required value={form.tanggal_masuk || ""} onChange={(e) => setForm({ ...form, tanggal_masuk: e.target.value })} /></div>
+                <div className="full"><label>Gaji Pokok (Rp)</label><input type="number" min={1} required value={form.gaji_pokok ?? 0} onChange={(e) => setForm({ ...form, gaji_pokok: Number(e.target.value) })} /></div>
               </div>
               <div className="rowflex" style={{ marginTop: 16 }}>
                 <button className="btn" type="submit">Simpan</button>

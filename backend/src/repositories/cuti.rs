@@ -16,11 +16,15 @@ impl CutiRepository {
     pub async fn count_by_status(&self, status: &str) -> Result<u64, DbErr> {
         cuti::Entity::find().filter(cuti::Column::Status.eq(status)).count(&self.db).await
     }
-    pub async fn create(&self, karyawan_id: i32, jenis: &str, mulai: &str, selesai: &str, alasan: &str) -> Result<cuti::Model, DbErr> {
+    /// Buat pengajuan cuti DENGAN snapshot nama/divisi karyawan saat
+    /// pengajuan dibuat (migrasi 002).
+    pub async fn create(&self, karyawan_id: i32, jenis: &str, mulai: &str, selesai: &str, alasan: &str, nama_snapshot: &str, divisi_snapshot: &str) -> Result<cuti::Model, DbErr> {
         cuti::ActiveModel {
             karyawan_id: Set(karyawan_id), jenis: Set(jenis.to_string()),
             tanggal_mulai: Set(mulai.to_string()), tanggal_selesai: Set(selesai.to_string()),
-            alasan: Set(alasan.to_string()), status: Set("Menunggu".to_string()), ..Default::default()
+            alasan: Set(alasan.to_string()), status: Set("Menunggu".to_string()),
+            nama_snapshot: Set(Some(nama_snapshot.to_string())), divisi_snapshot: Set(Some(divisi_snapshot.to_string())),
+            ..Default::default()
         }.insert(&self.db).await
     }
     pub async fn update_status(&self, id: i32, status: &str) -> Result<Option<cuti::Model>, DbErr> {

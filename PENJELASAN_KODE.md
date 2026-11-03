@@ -21,8 +21,8 @@ karsa-sdm/
 ├── backend/                    # Rust — Axum + SeaORM/sqlx
 │   ├── Cargo.toml              # axum 0.7, sea-orm 1.1 (sqlx-mysql + sqlx-sqlite), sqlx 0.8, argon2, jsonwebtoken
 │   ├── migrations/
-│   │   ├── mysql/001_init.sql  # migrasi berversi 001 dialek MySQL (AUTO_INCREMENT, InnoDB, utf8mb4)
-│   │   └── sqlite/001_init.sql # migrasi berversi 001 dialek SQLite (AUTOINCREMENT)
+│   │   ├── mysql/           # migrasi dialek MySQL: 001_init.sql, 002_snapshot.sql
+│   │   └── sqlite/          # migrasi dialek SQLite: 001_init.sql, 002_snapshot.sql
 │   ├── src/
 │   │   ├── main.rs             # titik masuk: baca env, init_app, bind :PORT (bawaan 8080)
 │   │   ├── lib.rs              # AppState + perakitan router /api
@@ -107,10 +107,11 @@ padanan di kedua dialek. Runner bersifat idempotent.
   sedang cuti, lowongan aktif, jumlah pengajuan menunggu, grafik 7 hari
   (tanggal + nama hari Indonesia), progres onboarding, daftar persetujuan menunggu,
   jadwal wawancara hari ini. **Semua angka dihitung dari DB, tidak ada hardcode**
-  (tes `dashboard_dari_database` menguncinya: total 16 dari seed).
-- **Karyawan** — CRUD penuh; pencarian + filter divisi/status diterapkan sebagai
-  filter SeaORM di repository. Validasi: email harus berisi `@`, gaji ≥ 0,
-  field wajib tidak kosong → 400 `{error}`.
+  (tes `dashboard_dari_database` menguncinya: total **15** dari seed —
+  16 karyawan seed dikurangi 1 yang berstatus Nonaktif; lihat §7).
+- **Karyawan** — buat/baca/ubah + ubah status; **tidak ada hapus** (lihat §7).
+  Pencarian + filter divisi/status diterapkan sebagai filter SeaORM di
+  repository. Validasi penuh di lapisan Service (lihat §9).
 - **Absensi** — check-in membuat baris hari ini (status **Terlambat** bila lewat
   08:00), check-out mengisi jam keluar; `GET /absensi/rekap` merangkum jumlah per
   status untuk Senin s.d. hari ini.
@@ -127,8 +128,9 @@ padanan di kedua dialek. Runner bersifat idempotent.
   gaji bersih = pokok + tunjangan − BPJS Kes − BPJS TK − PPh 21.
   Contoh terverifikasi tes: pokok Rp10.000.000 → bersih **Rp10.150.000**.
   Slip gaji ditampilkan frontend sebagai modal siap cetak (formal saat print).
-- **Rekrutmen** — lowongan + kandidat; kandidat terikat `lowongan_id`
-  (nama posisi pada respons diturunkan dari lowongannya). Pipeline 6 tahap:
+- **Rekrutmen** — lowongan (bisa diubah via `PUT /lowongan/:id`) + kandidat;
+  kandidat terikat `lowongan_id`, tetapi posisi pada respons adalah
+  **snapshot judul lowongan saat melamar** (lihat §10). Pipeline 6 tahap:
   Melamar → Screening → Wawancara → Offering → Diterima, plus Ditolak;
   `PUT /kandidat/:id/tahap` memindahkannya nyata di DB.
 - **Kinerja** — penilaian per karyawan/periode/skor/catatan;
@@ -185,3 +187,148 @@ majukan kandidat). Satu-satunya error konsol adalah Google Fonts yang terblokir
 egress sandbox Chromium lokal (`ERR_TUNNEL_CONNECTION_FAILED`) — batas
 lingkungan uji, bukan aplikasi; di jaringan normal font termuat, dan fallback
 serif/sans tetap terbaca.
+
+## 7. Keputusan: yang berelasi tidak dihapus, dinonaktifkan
+
+Perintah user: *"Fitur hapus yang ada relasi mending ganti jadi nonaktif."*
+
+- Satu-satunya fitur hapus di aplikasi adalah karyawan — dan karyawan
+  berelasi ke absensi, cuti, payroll, kinerja, dan (secara nama) onboarding.
+  Jalur DELETE dihapus total: route kini menjawab **405 METHOD_NOT_ALLOWED**
+  secara eksplisit (handler `hapus_tidak_didukung`, format error tunggal),
+  handler/service/repository `delete` dibuang, `api.del` di frontend dibuang,
+  tombol "Hapus" dibuang.
+- Penggantinya: **`PUT /api/karyawan/:id/status`** `{status}` — pola yang
+  sama dengan status cuti/payroll. Hanya **Admin HR** (peran lain 403);
+  nilai sah = enum status karyawan (Aktif, Cuti, Nonaktif).
+- **Semantik Nonaktif** (semua teruji):
+  (a) baris karyawan & seluruh riwayatnya tidak terhapus dan tetap terbaca;
+  (b) tampil di direktori dengan badge "Nonaktif" dan tersaring via filter
+      status;
+  (c) **tidak dihitung** dalam `total_karyawan` dashboard — total =
+      karyawan berstatus bukan Nonaktif (Aktif + Cuti), dihitung
+      `KaryawanRepository::count_selain_nonaktif`;
+  (d) **dilewati generate payroll** (generate hanya memproses status Aktif);
+  (e) **check-in ditolak 400** dengan pesan beralasan;
+  (f) **pengajuan cuti baru ditolak 400** dengan pesan beralasan;
+  (g) tombol **Aktifkan** memulihkan semuanya (terbukti di tes & E2E).
+- Lowongan memang sudah berbasis status (Aktif/Ditutup) dan tidak punya
+  hapus — diverifikasi, tidak diubah. Tidak ada DELETE lain di seluruh
+  backend/frontend (grep menyeluruh).
+
+## 8. Sapuan data dinamis — hasil audit menyeluruh
+
+Perintah user: *"Pastikan semua data itu dinamis ya."* Audit semua halaman
+frontend + backend; hasil:
+
+**Diperbaiki (sebelumnya hardcode, sekarang dari database):**
+1. **Daftar divisi** di halaman Karyawan (filter + form) — dulu konstanta
+   `DIVISI` 5 nilai di kode. Sekarang **`GET /api/karyawan/divisi`** =
+   distinct kolom `divisi` tabel karyawan (`KaryawanRepository::list_divisi`);
+   filter memakai endpoint itu, dan form memakai **combobox/datalist**
+   (pilih yang ada atau ketik baru) supaya divisi baru lahir dari data.
+   Bukti uji: karyawan baru berdivisi "Logistik" → divisi itu muncul di
+   endpoint dan bisa dipakai filter (tes integrasi + E2E + uji browser).
+2. **Total karyawan dashboard** — dulu `count_all` (menghitung juga yang
+   Nonaktif); sekarang `count_selain_nonaktif` sesuai semantik §7.
+
+**Terbukti sudah dinamis (ditelusuri, tidak diubah):** angka & grafik
+dashboard (agregat DB di Service Dashboard), daftar & rekap absensi,
+daftar cuti, payroll & total bersihnya (dihitung dari baris API), ringkasan
+tim kinerja (agregat dari data), lowongan & jumlah kandidat, daftar
+karyawan di semua dropdown (dari `GET /karyawan`), jadwal wawancara &
+onboarding (dari DB).
+
+**Konstanta yang sah — enum domain tetap (bukan data):** status karyawan
+(Aktif/Cuti/Nonaktif), status cuti (Menunggu/Disetujui/Ditolak), status
+payroll (Proses/Terbayar), status absensi (Hadir/Terlambat/Izin/Alpa),
+status lowongan (Aktif/Ditutup), tahap kandidat (Melamar…Ditolak), jenis
+cuti pada pilihan form, peran (Admin HR/Manajer/Karyawan). Nilainya
+didefinisikan satu sumber per sisi: backend di `services/validasi.rs`,
+frontend di konstanta halaman masing-masing, dan divalidasi backend.
+Akun demo di halaman login adalah konstanta *bantuan masuk* yang cocok
+dengan seed terdokumentasi — bukan data aplikasi.
+
+**Statis menurut sifatnya:** halaman **Referensi Desain** (daftar referensi
+Behance/Dribbble + palet) — kini berlabel jelas di halamannya bahwa isinya
+referensi statis, bukan data aplikasi.
+
+## 9. Format error tunggal & validator
+
+Perintah user: *"Handling error diperhatikan dan validator."*
+
+**Format error tunggal** (`src/error.rs`) untuk SEMUA respons gagal —
+handler, validator, extractor body, rute tak dikenal, metode salah:
+
+```text
+{ "error": { "code": "<KODE>", "message": "<pesan Bahasa Indonesia>" } }
+```
+
+Kode: `VALIDATION_ERROR` 400, `UNAUTHORIZED` 401, `FORBIDDEN` 403,
+`NOT_FOUND` 404, `METHOD_NOT_ALLOWED` 405, `CONFLICT` 409,
+`INTERNAL_ERROR` 500. Kesalahan database/internal **tidak dibocorkan**:
+detailnya ditulis ke log server (`eprintln!`), klien menerima pesan umum.
+Body JSON rusak/field hilang dipetakan extractor `ValidJson` ke 400 dalam
+format yang sama (bukan teks polos bawaan Axum). Jalur panic di request
+dibersihkan: `checkout` repository tidak lagi `expect(...)` — mengembalikan
+`Option` yang dipetakan pemanggil ke 404; sisa `expect` hanya di jalur
+startup (bind/migrasi) dan primitif kripto yang tidak gagal untuk input
+sah. Frontend membaca `error.message`, menampilkannya sebagai banner/
+notice per halaman (tidak gagal diam), dan **401 → sesi dibersihkan &
+kembali ke /login**.
+
+**Validator di lapisan Service** (`src/services/validasi.rs`), dipanggil
+handler **sebelum** Repository untuk semua input tulis:
+field wajib tidak kosong; panjang string wajar (nama ≤100, email ≤255,
+telepon ≤20, alasan/catatan ≤500); **format email** valid (satu `@`,
+domain bertitik, tanpa spasi); **email karyawan unik → 409 CONFLICT**
+(create & update, dikecualikan diri sendiri saat update); **tanggal** ISO
+valid kalender & tahun 1950–2100; **cuti: selesai ≥ mulai**; **gaji_pokok
+> 0**; **skor kinerja 0–100**; **enum** tervalidasi (status
+karyawan/cuti/payroll/lowongan, tahap kandidat); **periode payroll
+YYYY-MM** (bulan 01–12); **relasi harus ada** — `karyawan_id` /
+`lowongan_id` tak ditemukan → **404 NOT_FOUND** (pilihan yang
+didokumentasikan di sini: relasi yang dirujuk tidak ada diperlakukan
+sebagai sumber daya tak ditemukan, konsisten dengan GET by id).
+Validasi dasar juga ada di klien (email, gaji > 0, rentang tanggal cuti)
+dengan pesan inline sebelum kirim; API tetap validator utama.
+Tes `validasi_dan_format_error_konsisten` mengunci semua kasus itu di
+kedua backend.
+
+## 10. Prinsip snapshot: riwayat menyimpan teks, bukan relasi hidup
+
+Perintah user: *"Untuk data yang bisa berubah pastikan menyimpan data teks
+bukan relasi karena riwayat akan ikut berubah."*
+
+Relasi (`*_id`) tetap disimpan untuk tautan & filter, TETAPI atribut
+master yang bisa berubah **disalin sebagai teks snapshot saat catatan
+dibuat**, dan pembacaan riwayat memakai snapshot itu:
+
+| Modul | Kolom snapshot (migrasi 002) | Dipakai untuk |
+|---|---|---|
+| Payroll | `nama_snapshot`, `divisi_snapshot`, `jabatan_snapshot` + semua komponen angka (sudah nilai salinan sejak awal) | slip & daftar payroll — **tidak dihitung ulang** dari gaji master |
+| Cuti | `nama_snapshot`, `divisi_snapshot` | daftar cuti & persetujuan dashboard |
+| Absensi | `nama_snapshot`, `divisi_snapshot` | rekap & linimasa absensi |
+| Kinerja | `nama_snapshot`, `divisi_snapshot`, `jabatan_snapshot` | daftar penilaian & ringkasan tim (pengelompokan per divisi snapshot) |
+| Kandidat | `posisi_snapshot` (judul lowongan saat melamar) | papan pipeline — judul lowongan boleh diganti tanpa mengubah riwayat lamaran |
+
+Onboarding sejak awal menyimpan `nama` sebagai teks miliknya sendiri
+(tidak berelasi ke karyawan/lowongan), jadi tidak butuh snapshot.
+
+**Migrasi 002** (`migrations/mysql/002_snapshot.sql` &
+`migrations/sqlite/002_snapshot.sql`): `ALTER TABLE … ADD COLUMN`
+(nullable, baris lama aman) + **backfill** baris lama dari data master saat
+migrasi berjalan (nilai awal paling masuk akal). Teruji: dari DB kosong
+001→002 di kedua dialek, dan sebagai upgrade di `karsa_db` berisi data —
+backfill absensi 105/105, cuti 5/5, kandidat 9/9 terisi.
+
+**Beda snapshot vs live (pilihan per modul):** daftar *riwayat* (slip
+payroll, cuti, absensi, kinerja, papan kandidat) menampilkan snapshot;
+daftar *operasional master* (direktori karyawan, daftar lowongan) tetap
+menampilkan data master terkini karena memang dimaksudkan live.
+Pembacaan snapshot memakai fallback ke master hanya bila snapshot kosong
+(baris sangat lama) — setelah backfill 002, baris seed & produksi sudah
+terisi. Tes `snapshot_riwayat_tidak_berubah` membuktikan di kedua backend:
+payroll dibuat → divisi + gaji master diubah → slip tetap divisi & angka
+lama; cuti diajukan → karyawan pindah divisi → catatan tetap divisi saat
+pengajuan; judul lowongan diubah → riwayat kandidat tetap judul lama.

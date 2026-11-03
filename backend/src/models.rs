@@ -20,7 +20,7 @@ pub type KaryawanResponse = crate::entities::karyawan::Model;
 // ---------- Absensi ----------
 #[derive(Serialize)]
 pub struct AbsensiResponse {
-    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub tanggal: String,
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub tanggal: String,
     pub jam_masuk: Option<String>, pub jam_keluar: Option<String>, pub status: String, pub lembur_jam: f64,
 }
 #[derive(Deserialize)]
@@ -31,7 +31,7 @@ pub struct RekapItem { pub status: String, pub jumlah: i64 }
 // ---------- Cuti ----------
 #[derive(Serialize)]
 pub struct CutiResponse {
-    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub jenis: String,
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub jenis: String,
     pub tanggal_mulai: String, pub tanggal_selesai: String, pub alasan: String, pub status: String,
 }
 #[derive(Deserialize)]
@@ -42,7 +42,7 @@ pub struct StatusInput { pub status: String }
 // ---------- Payroll ----------
 #[derive(Serialize)]
 pub struct PayrollResponse {
-    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub periode: String,
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub jabatan: String, pub periode: String,
     pub gaji_pokok: i64, pub tunjangan: i64, pub bpjs_kesehatan: i64, pub bpjs_ketenagakerjaan: i64,
     pub pph21: i64, pub gaji_bersih: i64, pub status: String,
 }
@@ -72,7 +72,7 @@ pub struct TahapInput { pub tahap: String }
 // ---------- Kinerja ----------
 #[derive(Serialize)]
 pub struct KinerjaResponse {
-    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub jabatan: String,
     pub periode: String, pub skor: i32, pub catatan: String,
 }
 #[derive(Deserialize)]

@@ -91,20 +91,52 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
 # Setelah suite MySQL, bersihkan: DROP DATABASE untuk tiap karsa_test_% .
 ```
 
+## Keputusan penting (ronde 2026-11-03 sore)
+
+- **Tidak ada fitur hapus untuk data berelasi.** Karyawan tidak bisa
+  dihapus (`DELETE /karyawan/:id` → **405**); penggantinya
+  `PUT /karyawan/:id/status` (hanya Admin HR) untuk
+  mengaktifkan/menonaktifkan. Karyawan Nonaktif: riwayatnya tetap utuh &
+  terbaca, tidak dihitung di total dashboard, dilewati generate payroll,
+  dan ditolak saat check-in / mengajukan cuti baru.
+- **Semua data dinamis dari database.** Daftar divisi tidak hardcode:
+  `GET /karyawan/divisi` (distinct dari tabel karyawan); form karyawan
+  memakai combobox — divisi baru bisa lahir dari data. Yang tetap
+  konstanta hanyalah enum alur kerja (status, tahap, peran) dan halaman
+  Referensi Desain yang statis menurut sifatnya (berlabel jelas).
+- **Format error tunggal** di semua endpoint:
+  `{ "error": { "code": "...", "message": "..." } }` (400/401/403/404/
+  405/409/500), pesan Bahasa Indonesia, detail internal tidak dibocorkan.
+  Validator terpusat di lapisan Service (`services/validasi.rs`):
+  email valid & unik (duplikat → 409), tanggal konsisten, gaji > 0,
+  skor 0–100, enum sah, periode `YYYY-MM`, relasi tak ditemukan → 404.
+- **Snapshot riwayat (migrasi 002):** payroll, cuti, absensi, kinerja,
+  dan kandidat menyimpan salinan teks nama/divisi/jabatan/judul lowongan
+  saat catatan dibuat — riwayat tidak berubah walau data master berubah.
+
 ## Verifikasi (2026-11-03, VM agent, oleh koordinator)
 
-- **MySQL 8.0.44 asli:** migrasi dari database kosong membentuk 9 tabel
+- **Ronde nonaktif + dinamis + validator + snapshot (sore):**
+  `cargo test` **9/9 tes integrasi + 2/2 unit hijau di MySQL 8.0.44 DAN
+  di SQLite** (suite sama, termasuk tes baru nonaktif/divisi dinamis,
+  validator/format error, dan snapshot). Migrasi **002_snapshot teruji
+  dari DB kosong (001→002) di kedua dialek**, dan teruji sebagai upgrade
+  di `karsa_db` yang sudah berisi data 001 (baris lama ter-backfill:
+  absensi 105/105, cuti 5/5, kandidat 9/9). E2E curl di MySQL **30/30
+  langkah PASS** (divisi baru "Logistik" muncul dari endpoint & filter,
+  DELETE → 405, nonaktifkan oleh Manajer → 403, total dashboard turun
+  tepat 1 saat dinonaktifkan, check-in & cuti Nonaktif ditolak 400,
+  payroll melewati Nonaktif & memuat lagi setelah diaktifkan, payroll
+  lama tetap snapshot divisi "Logistik" + bersih Rp8.120.000 setelah
+  master diubah, email duplikat → 409). Uji browser lokal **13/13 PASS,
+  0 error konsol aplikasi** (tidak ada tombol "Hapus"; klik Nonaktifkan →
+  badge Nonaktif; filter status Nonaktif; Aktifkan kembali). Frontend
+  `npm run build` lolos.
+- **Ronde MySQL (siang):** migrasi dari database kosong membentuk 9 tabel
   aplikasi + `schema_migrations` (001_init tercatat); seed penuh.
-  `cargo test` **6/6 tes integrasi + 2/2 unit hijau di MySQL**;
-  E2E curl **16/16 langkah** sesuai harapan (login 200/401, dashboard dari
-  DB 16/10/1/4/2, buat karyawan 200, cuti 403 untuk Karyawan lalu 200
-  Disetujui oleh Admin, ekspor CSV 200, generate payroll gaji Rp8 jt →
-  bersih **Rp8.120.000** — identik dengan SQLite, kandidat dimajukan 200);
-  uji browser lokal di atas backend MySQL lulus (login → dashboard →
-  aksi) dengan 0 error konsol aplikasi.
-- **SQLite (regresi):** `cargo test` suite yang sama **6/6 + 2/2 hijau**;
-  E2E & uji browser Fase 1 sebelumnya juga lulus di SQLite.
-- Frontend `npm run build` lolos.
+  `cargo test` saat itu 6/6 + 2/2 hijau di MySQL & SQLite; E2E curl 16/16
+  (termasuk payroll gaji Rp8 jt → bersih **Rp8.120.000**, identik antar
+  backend); uji browser di atas backend MySQL lulus.
 
 ## Batas jujur
 
@@ -115,5 +147,7 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
   di `backend/src/services/payroll.rs`, bukan perhitungan pajak resmi (TER/DJP).
 - Google Fonts (Fraunces) gagal dimuat dari Chromium uji lokal karena egress
   sandbox VM; di jaringan normal termuat, dan fallback serif tetap terbaca.
-- Belum ada: push GitHub (menunggu permintaan user), deploy publik, lupa
+- Repo GitHub privat sudah ter-push untuk rilis sebelumnya; perubahan
+  ronde nonaktif/dinamis/validator/snapshot ini baru **commit lokal**,
+  belum di-push (menunggu perintah user). Belum ada: deploy publik, lupa
   password via email, dan ekspor selain CSV cuti.
