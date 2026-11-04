@@ -529,3 +529,141 @@ async fn snapshot_riwayat_tidak_berubah() {
     let k = rows.as_array().unwrap().iter().find(|r| r["id"].as_i64() == Some(kand_id)).unwrap();
     assert_eq!(k["posisi"], "Desainer Grafis", "riwayat lamaran harus tetap judul lama");
 }
+
+#[tokio::test]
+async fn akun_hanya_dibuat_admin_dan_nonaktif_memutus_token() {
+    let app = test_app("akun").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let manajer = token(&app, "manajer@karsa.id", "manajer123").await;
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+
+    // TIDAK ada register publik: rute register tidak dikenal -> 404 format tunggal.
+    let (s, v) = req(&app, Method::POST, "/api/auth/register", None, Some(json!({
+        "nama": "Daftar Sendiri", "email": "daftar.sendiri@mail.id", "password": "daftar12345" }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+
+    // Non-Admin HR -> 403 untuk baca & buat; tanpa token -> 401.
+    for tok in [&manajer, &kary] {
+        let (s, v) = req(&app, Method::GET, "/api/pengguna", Some(tok), None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+        assert_format_error(&v);
+        let (s, v) = req(&app, Method::POST, "/api/pengguna", Some(tok), Some(json!({
+            "nama": "Penyusup", "email": "penyusup@mail.id", "password": "penyusup123", "peran": "Karyawan" }))).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    }
+    let (s, _) = req(&app, Method::GET, "/api/pengguna", None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    // Daftar akun seed: 3 akun, semua aktif, TANPA password_hash di respons.
+    let (s, v) = req(&app, Method::GET, "/api/pengguna", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v.as_array().unwrap().len(), 3);
+    assert!(!v.to_string().contains("password_hash"), "respons pengguna tidak boleh memuat password_hash: {v}");
+    assert!(v.as_array().unwrap().iter().all(|u| u["aktif"] == true));
+    let admin_row = v.as_array().unwrap().iter().find(|u| u["email"] == "admin@karsa.id").unwrap();
+    assert_eq!(admin_row["karyawan_nama"], "Rani Kusuma");
+    let admin_id = admin_row["id"].as_i64().unwrap();
+
+    // Karyawan yang belum tertaut akun: Siti Rahmawati.
+    let (s, list) = req(&app, Method::GET, "/api/karyawan?search=Siti", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let siti_kid = list[0]["id"].as_i64().unwrap();
+
+    // Validasi buat akun: sandi pendek 400, peran ngawur 400, email buruk 400.
+    let (s, v) = req(&app, Method::POST, "/api/pengguna", Some(&admin), Some(json!({
+        "nama": "Sandi Pendek", "email": "pendek@mail.id", "password": "abc123", "peran": "Karyawan" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::POST, "/api/pengguna", Some(&admin), Some(json!({
+        "nama": "Peran Ngawur", "email": "ngawur@mail.id", "password": "ngawur12345", "peran": "Direktur" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = req(&app, Method::POST, "/api/pengguna", Some(&admin), Some(json!({
+        "nama": "Email Buruk", "email": "bukan-email", "password": "buruk12345", "peran": "Karyawan" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    // Admin membuat akun Manajer tertaut ke Siti -> berhasil & bisa login.
+    let (s, v) = req(&app, Method::POST, "/api/pengguna", Some(&admin), Some(json!({
+        "nama": "Siti Rahmawati", "email": "siti.akun@karsa.id", "password": "siti12345",
+        "peran": "Manajer", "karyawan_id": siti_kid }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["peran"], "Manajer");
+    assert_eq!(v["aktif"], true);
+    assert_eq!(v["karyawan_nama"], "Siti Rahmawati");
+    assert!(!v.to_string().contains("password_hash"));
+    let siti_uid = v["id"].as_i64().unwrap();
+    let siti_tok = token(&app, "siti.akun@karsa.id", "siti12345").await;
+
+    // Email duplikat -> 409; tautan karyawan yang sama -> 409; karyawan tak ada -> 404.
+    let (s, v) = req(&app, Method::POST, "/api/pengguna", Some(&admin), Some(json!({
+        "nama": "Duplikat", "email": "siti.akun@karsa.id", "password": "duplikat123", "peran": "Karyawan" }))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["code"], "CONFLICT");
+    let (s, v) = req(&app, Method::POST, "/api/pengguna", Some(&admin), Some(json!({
+        "nama": "Tautan Ganda", "email": "tautan.ganda@mail.id", "password": "tautan12345", "peran": "Karyawan", "karyawan_id": siti_kid }))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let (s, v) = req(&app, Method::POST, "/api/pengguna", Some(&admin), Some(json!({
+        "nama": "Tautan Hantu", "email": "tautan.hantu@mail.id", "password": "tautan12345", "peran": "Karyawan", "karyawan_id": 999999 }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+
+    // Ubah akun: peran turun ke Karyawan + lepas tautan (karyawan_id null).
+    let (s, v) = req(&app, Method::PUT, &format!("/api/pengguna/{siti_uid}"), Some(&admin), Some(json!({
+        "nama": "Siti Rahmawati", "email": "siti.akun@karsa.id", "peran": "Karyawan", "karyawan_id": null }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["peran"], "Karyawan");
+    assert!(v["karyawan_id"].is_null());
+
+    // Reset sandi oleh Admin: sandi lama gagal, sandi baru berhasil.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/pengguna/{siti_uid}/sandi"), Some(&admin), Some(json!({ "sandi_baru": "baru12345" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, _) = login(&app, "siti.akun@karsa.id", "siti12345").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let siti_tok2 = token(&app, "siti.akun@karsa.id", "baru12345").await;
+
+    // Nonaktifkan akun: token yang beredar LANGSUNG mati & login ditolak
+    // dengan pesan khusus nonaktif (kredensial benar).
+    let (s, v) = req(&app, Method::PUT, &format!("/api/pengguna/{siti_uid}/status"), Some(&admin), Some(json!({ "aktif": false }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["aktif"], false);
+    let (s, _) = req(&app, Method::GET, "/api/auth/me", Some(&siti_tok2), None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "token akun nonaktif harus langsung mati");
+    let (s, _) = req(&app, Method::GET, "/api/dashboard", Some(&siti_tok), None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, v) = login(&app, "siti.akun@karsa.id", "baru12345").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert!(v["error"]["message"].as_str().unwrap().contains("dinonaktifkan"), "{v}");
+    // Email tak terdaftar tetap pesan generik (status akun tidak bocor).
+    let (s, v) = login(&app, "tidak.ada@karsa.id", "apapun12345").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert_eq!(v["error"]["message"], "email atau password salah");
+
+    // Aktifkan lagi -> login & token pulih.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/pengguna/{siti_uid}/status"), Some(&admin), Some(json!({ "aktif": true }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let siti_tok3 = token(&app, "siti.akun@karsa.id", "baru12345").await;
+
+    // Pengaman: Admin menonaktifkan akunnya SENDIRI -> 400.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/pengguna/{admin_id}/status"), Some(&admin), Some(json!({ "aktif": false }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    // Admin yang sama menurunkan peran SENDIRI sebagai Admin HR aktif terakhir -> 400.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/pengguna/{admin_id}"), Some(&admin), Some(json!({
+        "nama": "Rani Kusuma", "email": "admin@karsa.id", "peran": "Karyawan", "karyawan_id": admin_row["karyawan_id"] }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    // Ganti sandi SENDIRI: sandi lama salah -> 401; sandi baru == lama -> 400;
+    // yang benar -> 200 dan login memakai sandi baru.
+    let (s, _) = req(&app, Method::PUT, "/api/auth/sandi", Some(&siti_tok3), Some(json!({
+        "sandi_lama": "bukan-sandi-saya", "sandi_baru": "ganti12345" }))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, v) = req(&app, Method::PUT, "/api/auth/sandi", Some(&siti_tok3), Some(json!({
+        "sandi_lama": "baru12345", "sandi_baru": "baru12345" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = req(&app, Method::PUT, "/api/auth/sandi", Some(&siti_tok3), Some(json!({
+        "sandi_lama": "baru12345", "sandi_baru": "ganti12345" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, _) = login(&app, "siti.akun@karsa.id", "baru12345").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let _ = token(&app, "siti.akun@karsa.id", "ganti12345").await;
+}

@@ -8,6 +8,33 @@ pub struct UserPublic { pub id: i32, pub nama: String, pub email: String, pub pe
 #[derive(Serialize)]
 pub struct LoginResponse { pub token: String, pub user: UserPublic }
 
+// ---------- Pengguna (manajemen akun, khusus Admin HR) ----------
+// Akun login TIDAK dibuat lewat register publik (keputusan user:
+// "Biar admin yang buat akun nya"). Akun hanya dibuat Admin HR lewat
+// POST /api/pengguna. password_hash TIDAK PERNAH masuk respons.
+#[derive(Serialize)]
+pub struct PenggunaResponse {
+    pub id: i32, pub nama: String, pub email: String, pub peran: String,
+    pub karyawan_id: Option<i32>, pub karyawan_nama: Option<String>, pub aktif: bool,
+}
+#[derive(Deserialize)]
+pub struct PenggunaCreateInput {
+    pub nama: String, pub email: String, pub password: String, pub peran: String,
+    pub karyawan_id: Option<i32>,
+}
+#[derive(Deserialize)]
+pub struct PenggunaUpdateInput {
+    pub nama: String, pub email: String, pub peran: String,
+    // PUT = penggantian penuh: karyawan_id null berarti lepas tautan.
+    pub karyawan_id: Option<i32>,
+}
+#[derive(Deserialize)]
+pub struct SandiBaruInput { pub sandi_baru: String }
+#[derive(Deserialize)]
+pub struct StatusAkunInput { pub aktif: bool }
+#[derive(Deserialize)]
+pub struct GantiSandiInput { pub sandi_lama: String, pub sandi_baru: String }
+
 // ---------- Karyawan ----------
 #[derive(Deserialize)]
 pub struct KaryawanInput {
@@ -23,6 +50,7 @@ pub struct AbsensiResponse {
     pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub tanggal: String,
     pub jam_masuk: Option<String>, pub jam_keluar: Option<String>, pub status: String, pub lembur_jam: f64,
 }
+
 #[derive(Deserialize)]
 pub struct KaryawanIdInput { pub karyawan_id: i32 }
 #[derive(Serialize)]

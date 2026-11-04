@@ -43,6 +43,19 @@ impl FromRequestParts<crate::AppState> for AuthUser {
         let token = raw.strip_prefix("Bearer ").ok_or_else(|| AppError::Unauthorized("format token salah".into()))?;
         let data = decode::<Claims>(token, &DecodingKey::from_secret(state.jwt_secret.as_bytes()), &Validation::default())
             .map_err(|_| AppError::Unauthorized("token tidak valid atau kedaluwarsa".into()))?;
-        Ok(AuthUser { id: data.claims.sub, nama: data.claims.nama, email: data.claims.email, peran: data.claims.peran })
+        // Token dicek ke DATABASE di setiap request (lewat Repository):
+        // akun yang sudah dihapus dari DB atau DINONAKTIFKAN Admin HR
+        // langsung kehilangan akses — token lamanya mati seketika,
+        // tanpa menunggu kedaluwarsa 24 jam. Identitas (nama/email/
+        // peran) juga dibaca segar dari DB, jadi perubahan peran oleh
+        // Admin langsung berlaku.
+        let repo = crate::repositories::UserRepository::new(state.db.clone());
+        let user = repo.find_by_id(data.claims.sub).await
+            .map_err(AppError::from)?
+            .ok_or_else(|| AppError::Unauthorized("sesi tidak valid; silakan login kembali".into()))?;
+        if !user.aktif {
+            return Err(AppError::Unauthorized("akun dinonaktifkan; hubungi Admin HR untuk mengaktifkan kembali".into()));
+        }
+        Ok(AuthUser { id: user.id, nama: user.nama, email: user.email, peran: user.peran })
     }
 }

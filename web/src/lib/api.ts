@@ -35,7 +35,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     } catch { /* abaikan */ }
     if (res.status === 401) {
       if (path.startsWith("/auth/login")) {
-        msg = "Email atau kata sandi salah.";
+        // Pesan khusus akun nonaktif dari server dipertahankan;
+        // selain itu pesan login dibuat generik.
+        if (!msg.includes("dinonaktifkan")) msg = "Email atau kata sandi salah.";
       } else {
         // Sesi tidak valid/kedaluwarsa -> bersihkan sesi & kembali ke login.
         msg = "Sesi berakhir. Silakan login kembali.";
@@ -106,6 +108,10 @@ export interface Karyawan {
 export interface Absensi {
   id: number; karyawan_id: number; karyawan_nama: string; divisi: string; tanggal: string;
   jam_masuk: string; jam_keluar: string; status: string; lembur_jam: number;
+}
+export interface Pengguna {
+  id: number; nama: string; email: string; peran: string;
+  karyawan_id: number | null; karyawan_nama: string | null; aktif: boolean;
 }
 export interface PengajuanCuti {
   id: number; karyawan_id?: number; karyawan_nama?: string; divisi?: string; jenis: string;

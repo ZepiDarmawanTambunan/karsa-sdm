@@ -11,6 +11,9 @@ pub struct Model {
     pub password_hash: String,
     pub peran: String,
     pub karyawan_id: Option<i32>,
+    // Status akun (migrasi 003): akun TIDAK dihapus — dinonaktifkan.
+    // Akun nonaktif tidak bisa login dan token lamanya langsung mati.
+    pub aktif: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

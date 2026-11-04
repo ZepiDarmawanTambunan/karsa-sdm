@@ -15,6 +15,11 @@ const NAV = [
   { href: "/kinerja", label: "Kinerja", ico: "⭐" },
   { href: "/referensi", label: "Referensi Desain", ico: "🎨" },
 ];
+// Menu Pengguna (manajemen akun) hanya tampil untuk Admin HR —
+// backend tetap penegak sebenarnya (peran lain menerima 403).
+const NAV_ADMIN = [
+  { href: "/pengguna", label: "Pengguna", ico: "🔑" },
+];
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -55,6 +60,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <div className="rainbow" aria-hidden><i /><i /><i /><i /></div>
         </div>
         {NAV.map((n) => (
+          <Link key={n.href} href={n.href} className={`navlink ${pathname === n.href ? "active" : ""}`}>
+            <span>{n.ico}</span> {n.label}
+          </Link>
+        ))}
+        {user?.peran === "Admin HR" && NAV_ADMIN.map((n) => (
           <Link key={n.href} href={n.href} className={`navlink ${pathname === n.href ? "active" : ""}`}>
             <span>{n.ico}</span> {n.label}
           </Link>

@@ -18,6 +18,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::{CutiInput, KandidatInput, KaryawanInput, KinerjaInput, LowonganInput};
 use chrono::NaiveDate;
 
+pub const PERAN: [&str; 3] = ["Admin HR", "Manajer", "Karyawan"];
 pub const STATUS_KARYAWAN: [&str; 3] = ["Aktif", "Cuti", "Nonaktif"];
 pub const STATUS_CUTI: [&str; 3] = ["Menunggu", "Disetujui", "Ditolak"];
 pub const STATUS_PAYROLL: [&str; 2] = ["Proses", "Terbayar"];
@@ -146,7 +147,23 @@ pub fn validasi_kandidat(i: &KandidatInput) -> AppResult<()> {
 
 pub fn validasi_tahap(s: &str) -> AppResult<()> { validasi_enum(s, "tahap", &TAHAP_KANDIDAT) }
 
-/// Pesan konflik baku untuk email yang sudah terdaftar (→ 409 CONFLICT).
-pub fn error_email_duplikat() -> AppError {
-    AppError::conflict("email sudah terdaftar untuk karyawan lain; gunakan email yang berbeda")
+pub fn validasi_peran(s: &str) -> AppResult<()> { validasi_enum(s, "peran", &PERAN) }
+
+/// Kata sandi baru (buat akun oleh Admin, reset oleh Admin, ganti sendiri):
+/// minimal 8 karakter, maksimal wajar.
+pub fn validasi_sandi(s: &str, field: &str) -> AppResult<()> {
+    wajib(s, field)?;
+    if s.chars().count() < 8 {
+        return Err(AppError::bad(format!("{field} minimal 8 karakter")));
+    }
+    maks(s, field, 200)
+}
+
+/// Validasi data akun untuk POST /pengguna & PUT /pengguna/:id
+/// (nama, email, peran). Keunikan email & keberadaan tautan dicek
+/// pemanggil lewat Repository (→ 409 / 404).
+pub fn validasi_akun(nama: &str, email: &str, peran: &str) -> AppResult<()> {
+    wajib_maks(nama, "nama", 100)?;
+    validasi_email(email)?;
+    validasi_peran(peran)
 }

@@ -26,6 +26,14 @@ pub fn build_app(state: AppState) -> Router {
     let api = Router::new()
         .route("/auth/login", post(handlers::auth::login))
         .route("/auth/me", get(handlers::auth::me))
+        .route("/auth/sandi", put(handlers::auth::ganti_sandi))
+        // Manajemen akun — khusus Admin HR. TIDAK ada register publik:
+        // akun hanya dibuat Admin HR lewat POST /pengguna. Akun tidak
+        // dihapus, dinonaktifkan lewat PUT /pengguna/:id/status.
+        .route("/pengguna", get(handlers::pengguna::list).post(handlers::pengguna::create))
+        .route("/pengguna/:id", put(handlers::pengguna::update))
+        .route("/pengguna/:id/sandi", put(handlers::pengguna::reset_sandi))
+        .route("/pengguna/:id/status", put(handlers::pengguna::update_status))
         .route("/dashboard", get(handlers::dashboard::dashboard))
         .route("/karyawan", get(handlers::karyawan::list).post(handlers::karyawan::create))
         // PENTING: /karyawan/divisi SEBELUM /karyawan/:id agar tidak bentrok.

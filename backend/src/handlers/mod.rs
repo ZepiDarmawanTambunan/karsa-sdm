@@ -5,6 +5,7 @@ pub mod dashboard;
 pub mod karyawan;
 pub mod kinerja;
 pub mod payroll;
+pub mod pengguna;
 pub mod rekrutmen;
 
 use crate::repositories::KaryawanRepository;
