@@ -596,3 +596,128 @@ non-numerik maupun query string rusak — dipetakan ke **400
 keduanya di kedua backend (unggah 7 MB → 413 JSON tunggal;
 `?karyawan_id=abc` → 400 JSON tunggal; regresi unggah sah & query sah
 tetap 200).
+
+## 14. Perjalanan dinas (migrasi 006)
+
+Fitur yang sebelumnya **belum ada sama sekali** (nol hasil pencarian
+"perjalanan/dinas/SPPD" di seluruh kode pada audit 2026-11-04),
+dibangun atas perintah user di hari yang sama, mengikuti pola cuti &
+dokumen yang sudah ada persis.
+
+### A. Model & biaya
+
+Tabel `perjalanan_dinas` (migrasi **006**, dua dialek): karyawan_id,
+tujuan, keperluan, tanggal_berangkat, tanggal_kembali,
+biaya_transport, biaya_penginapan, uang_harian, total_biaya, status
+(`Menunggu`/`Disetujui`/`Ditolak`), snapshot teks **nama/divisi/
+jabatan** karyawan saat pengajuan dibuat (prinsip §10 — riwayat tidak
+membaca relasi hidup), dibuat_pada.
+
+- `total_biaya` **dihitung server** (`services/perjalanan.rs`):
+  transport + penginapan + uang_harian × jumlah hari **inklusif**
+  (berangkat s/d kembali). Klien tidak mengirim total; pratinjau di
+  form web memakai rumus yang sama dan hanya kosmetik. Penghitungan
+  memakai aritmetika i128 yang dijepit ke i64 — input ekstrem tidak
+  bisa overflow. Uang harian **hanya tercatat di pengajuan** —
+  payroll TIDAK diubah fitur ini.
+- Pengajuan **tidak dihapus**: tidak ada DELETE yang menghapus baris;
+  `DELETE /perjalanan/:id` menjawab **405** format tunggal (pola
+  karyawan), pengajuan yang salah diarahkan ke status Ditolak.
+
+### B. Endpoint & validasi
+
+| Endpoint | Aturan |
+|---|---|
+| `GET /perjalanan` | query tervalidasi: `status` ∈ enum perjalanan; `dari`/`sampai` tanggal kalender sah & `sampai >= dari`; `karyawan_id` positif (non-numerik → 400 lewat `ValidQuery`) |
+| `GET /perjalanan/:id` | `parse_id` → 400; tak ada → 404 |
+| `POST /perjalanan` | `validasi_perjalanan`: tujuan wajib ≤ 150, keperluan wajib ≤ 500, kedua tanggal sah & kembali ≥ berangkat, semua biaya ≥ 0; karyawan tak ada → 404; karyawan Nonaktif → 400 (pola cuti) |
+| `PUT /perjalanan/:id/status` | hanya **Admin HR / Manajer** (403 untuk Karyawan — pola persetujuan cuti); status ∈ enum |
+| `GET /perjalanan/ekspor` | CSV (didaftarkan sebelum `/:id`): id, karyawan, snapshot divisi/jabatan, tujuan, keperluan, tanggal, jumlah hari, tiga komponen biaya, total, status |
+| `GET/POST /perjalanan/:id/dokumen` | dokumen pemilik **DINAS** (§C) |
+
+Handler tetap bersih dari sea_orm/sqlx (terverifikasi grep); semua
+query di `repositories/perjalanan.rs`, logika biaya & absensi di
+`services/perjalanan.rs`, validator terpusat di
+`services/validasi.rs` (`STATUS_PERJALANAN`, `validasi_perjalanan`,
+`validasi_status_perjalanan`). Semua kegagalan memakai format error
+tunggal §9/§13C tanpa bocor internal.
+
+### C. Dokumen pendukung: pemilik DINAS
+
+Sistem dokumen migrasi 005 diperluas dengan pemilik baru **DINAS**
+(satu sumber di `validasi.rs`): kategori **Surat Tugas, Bukti
+Transport, Bukti Penginapan, Lainnya**; aturan tipe berkas & batas
+5 MB sama seperti CUTI (PDF/JPEG/PNG dari magic bytes; DOCX → 415).
+Akses mengikuti pola lampiran cuti: unggah boleh peran login mana
+pun; daftar/unduh untuk Admin HR & Manajer, atau user yang akunnya
+tertaut ke karyawan pemilik pengajuan. **TIDAK ada aturan blokir
+persetujuan** untuk dinas — beda dengan cuti sakit > 1 hari (§13A);
+pengajuan tanpa lampiran tetap boleh disetujui (terkunci di test).
+Frontend menampilkan jumlah lampiran per pengajuan dan panel dokumen
+yang sama (`DokumenPanel` dengan `pemilikTipe="DINAS"`; segmen path
+DINAS dipetakan ke `/perjalanan` di `pathDokumen`).
+
+### D. Integrasi absensi: status "Dinas"
+
+- Saat pengajuan menjadi **Disetujui** (`services/perjalanan.rs ::
+  sinkronkan_absensi_dinas`), untuk setiap tanggal dalam rentang
+  berangkat–kembali yang **belum punya baris absensi** dibuat baris
+  berstatus **"Dinas"** dengan snapshot nama/divisi dari pengajuan,
+  tanpa jam masuk/keluar, dan keterangan penanda unik
+  **`Perjalanan dinas #<id>`**. Baris yang sudah ada (check-in, seed,
+  perjalanan lain) **tidak pernah ditimpa** — teruji untuk baris seed
+  pada hari yang sama dan untuk dua persetujuan yang tumpang tindih.
+- Saat status berubah **dari Disetujui ke status lain**, baris
+  "Dinas" otomatis milik pengajuan itu **dibersihkan** lewat
+  penandanya (`AbsensiRepository::hapus_dinas_otomatis`: status
+  Dinas + keterangan = penanda + jam masuk NULL — baris buatan
+  manusia tidak bisa tersentuh). Menyetujui kembali membuat ulang
+  baris yang hilang; kedua arah idempotent (terkunci di test
+  integrasi & E2E).
+- **Rekap absensi** kini memuat status "Dinas" di daftar statusnya;
+  **grafik dashboard** menghitung kolom `dinas` per hari (field baru
+  `GrafikItem.dinas`, bar ketiga 🟦 di kartu grafik) tanpa mengubah
+  arti Hadir/Terlambat/Izin. Chip "Dinas" punya warna sendiri di
+  halaman Absensi.
+
+### E. Frontend
+
+Halaman `web/src/app/perjalanan` (menu "Perjalanan Dinas" 🧳 di
+AppShell, gaya retro yang sama): filter status; form pengajuan
+dengan karyawan dari endpoint dinamis `/karyawan`, tiga komponen
+biaya dan pratinjau total otomatis; tabel dengan rincian biaya,
+total, chip status, jumlah lampiran + panel dokumen; tombol
+Setujui/Tolak mengikuti pola halaman Cuti (kolom Aksi disembunyikan
+untuk peran Karyawan; backend penegak sebenarnya; tombol Tolak tetap
+aktif pada baris Disetujui agar pembatalan persetujuan — dan
+pembersihan absensinya — dapat dilakukan dari UI); ekspor CSV.
+
+### F. Verifikasi ronde ini (2026-11-04)
+
+- `cargo test`: **unit 10/10** (3 baru untuk rumus biaya/hari/
+  penanda) dan **integrasi 17/17** (2 test baru:
+  `perjalanan_dinas_alur_dan_absensi`,
+  `perjalanan_dinas_validasi_dan_dokumen`) — hijau di **SQLite DAN
+  MySQL 8.0.44** (database `karsa_test_%` sekali pakai, dibersihkan
+  sesudahnya).
+- Migrasi 006: dari **DB kosong** (MySQL: 001–006 terpasang + seed)
+  dan **upgrade DB berpenduduk** — MySQL `karsa_db` 001–005 → 006
+  dengan data utuh (3 user/16 karyawan/105 absensi), SQLite
+  berpenduduk 001–005 → 006 dengan baris lama utuh.
+- **E2E curl MySQL 21/21**: buat karyawan → pengajuan (total server
+  Rp1.450.000) → setujui → 3 baris absensi Dinas → unggah Surat
+  Tugas → unduh checksum MD5 identik → ekspor CSV memuat barisnya →
+  negatif (tanggal terbalik 400, biaya negatif 400, karyawan tak ada
+  404, id non-numerik 400 format tunggal, DELETE 405) → ubah ke
+  Ditolak → baris Dinas bersih (0).
+- **Uji browser** (Chromium headless lokal, pola §6): login → menu →
+  buat pengajuan lewat form (pratinjau Rp900.000/2 hari terbukti) →
+  Setujui → panel dokumen → Surat Tugas terunggah & jumlah lampiran
+  menjadi 1 → absensi Dinas terverifikasi via API. Seluruh langkah
+  fungsional PASS; satu-satunya error konsol adalah stylesheet
+  Google Fonts yang gagal dimuat lewat tunnel proxy VM
+  (`ERR_TUNNEL_CONNECTION_FAILED`) — artefak lingkungan pada semua
+  halaman, bukan error aplikasi (0 pageerror, 0 kegagalan API).
+- `next build` lolos (rute `/perjalanan` terdaftar); keadaan akhir:
+  `karsa_db` seed murni bermigrasi 001–006, folder uploads kosong,
+  semua server dimatikan.

@@ -1,7 +1,7 @@
 # KARSA SDM — Website Manajemen SDM
 
 Sistem manajemen SDM (HRMS) bergaya retro space-age 70-an: Dashboard, Karyawan,
-Absensi, Cuti & Izin, Payroll, Rekrutmen, Kinerja, dan halaman Referensi Desain.
+Absensi, Cuti & Izin, Perjalanan Dinas, Payroll, Rekrutmen, Kinerja, dan halaman Referensi Desain.
 Penjelasan arsitektur lengkap ada di [PENJELASAN_KODE.md](PENJELASAN_KODE.md).
 
 - **Backend:** Rust — Axum + SeaORM (ORM hanya di lapisan Repository) di atas sqlx
@@ -167,6 +167,23 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
   Daftar kode error kini lengkap termasuk **413 PAYLOAD_TOO_LARGE**
   dan **415 UNSUPPORTED_MEDIA_TYPE**; matriks validasi per endpoint
   ada di PENJELASAN_KODE.md §13B.
+- **Perjalanan dinas (migrasi 006, perintah user 2026-11-04).**
+  Sebelumnya fitur ini **belum ada sama sekali**; kini ada halaman
+  **Perjalanan Dinas**: pengajuan (tujuan, keperluan, tanggal
+  berangkat–kembali, biaya transport/penginapan/uang harian) dengan
+  snapshot nama/divisi/jabatan dan **total dihitung server**
+  (transport + penginapan + uang harian × hari inklusif; payroll
+  tidak diubah). Persetujuan hanya Admin HR/Manajer (pola cuti);
+  pengajuan **tidak dihapus** (`DELETE` → 405; yang salah diarahkan
+  ke Ditolak). Saat **disetujui**, absensi karyawan otomatis
+  berstatus **"Dinas"** untuk tanggal yang belum punya baris
+  (baris lama tidak ditimpa); bila persetujuan dibatalkan, baris
+  Dinas otomatis itu dibersihkan lewat penanda uniknya. Lampiran
+  memakai sistem dokumen yang sama dengan pemilik **DINAS**
+  (Surat Tugas, Bukti Transport, Bukti Penginapan, Lainnya; maks
+  5 MB, magic bytes) — **tanpa** aturan blokir persetujuan. Ada
+  ekspor CSV (`GET /perjalanan/ekspor`). Detail: PENJELASAN_KODE.md
+  §14.
 
 ## Verifikasi (VM agent, oleh koordinator)
 
