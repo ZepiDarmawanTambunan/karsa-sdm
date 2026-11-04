@@ -1,11 +1,11 @@
 use crate::auth::AuthUser;
-use crate::error::{AppError, AppResult, ValidJson};
+use crate::error::{AppError, AppResult, ValidJson, ValidQuery};
 use crate::services::validasi;
 use crate::models::{GenerateInput, PayrollResponse, StatusInput};
 use crate::repositories::{KaryawanRepository, PayrollRepository};
 use crate::services::payroll::hitung_payroll;
 use crate::AppState;
-use axum::{extract::{Path, Query, State}, Json};
+use axum::{extract::{Path, State}, Json};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -31,7 +31,7 @@ async fn resp(st: &AppState, p: crate::entities::payroll::Model) -> PayrollRespo
     }
 }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<PayrollResponse>>> {
+pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<PayrollResponse>>> {
     if let Some(p) = &q.periode { if !p.is_empty() { validasi::validasi_periode(p, "periode")?; } }
     let repo = PayrollRepository::new(st.db.clone());
     let mut out = Vec::new();

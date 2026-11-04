@@ -1066,3 +1066,49 @@ async fn matriks_negatif() {
     assert_eq!(v["error"]["code"], "CONFLICT");
     assert_format_error(&v);
 }
+
+#[tokio::test]
+async fn celah_format_error_upload_besar_dan_query_non_numerik() {
+    let app = test_app("celaherror").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+
+    let (s, list) = req(&app, Method::GET, "/api/karyawan?search=Dewi", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let kid = list[0]["id"].as_i64().unwrap();
+
+    // (a) Berkas 7 MB (> batas berkas 5 MB DAN > bekas DefaultBodyLimit
+    // 6 MB): DefaultBodyLimit route upload kini dinonaktifkan, handler
+    // membaca streaming dan berhenti sendiri → 413 format TUNGGAL
+    // (ter-parse sebagai JSON error, bukan teks bawaan framework).
+    let mut tujuh: Vec<u8> = b"%PDF-1.4\n".to_vec();
+    tujuh.resize(7 * 1024 * 1024, b'b');
+    let (s, v) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), "KTP", "tujuh.pdf", &tujuh).await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{v}");
+    assert_eq!(v["error"]["code"], "PAYLOAD_TOO_LARGE");
+    assert_format_error(&v);
+
+    // Regresi (c1): unggah PDF sah tetap 200.
+    let pdf: &[u8] = b"%PDF-1.4\n% berkas sah celah error\n%%EOF";
+    let (s, v) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), "KTP", "sah.pdf", pdf).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    // (b) Query parameter numerik diisi teks → 400 format TUNGGAL lewat
+    // ValidQuery (bukan teks penolakan Query bawaan Axum). Dua endpoint
+    // nyata yang memakai field angka: absensi & kandidat & roster.
+    let (s, v) = req(&app, Method::GET, "/api/absensi?karyawan_id=abc", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(v["error"]["code"], "VALIDATION_ERROR");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::GET, "/api/kandidat?lowongan_id=abc", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::GET, "/api/roster?karyawan_id=xyz", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+
+    // Regresi (c2): query sah tetap 200.
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    let (s, rows) = req(&app, Method::GET, "/api/kandidat?lowongan_id=1", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+}

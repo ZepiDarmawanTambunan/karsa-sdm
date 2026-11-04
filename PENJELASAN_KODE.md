@@ -493,7 +493,11 @@ compose menjadi volume `uploads-data:/app/uploads` untuk layanan `api`.
 **Validasi berkas** (di service/handler sebelum simpan, format error
 tunggal): file wajib ada & tidak kosong (400); kategori harus sah untuk
 pemiliknya (400); pemilik harus ada (404); ukuran maks **5 MB → 413
-PAYLOAD_TOO_LARGE** (route upload juga dilapisi `DefaultBodyLimit` 6 MB);
+PAYLOAD_TOO_LARGE** (route upload menonaktifkan `DefaultBodyLimit`
+framework — batas ditegakkan handler saat membaca multipart secara
+streaming per chunk: berkas berhenti dibaca begitu melewati 5 MB dan
+total body berhenti begitu melewati 25 MB, keduanya → 413 format
+tunggal; lihat §13C);
 tipe dibuktikan dari **magic bytes isi** — PDF `%PDF`, JPEG `FF D8 FF`,
 PNG `89 50 4E 47`, DOC `D0 CF 11 E0`, DOCX/ZIP `PK` — ekstensi `.pdf`
 berisi teks → **415 UNSUPPORTED_MEDIA_TYPE**; DOC/DOCX untuk karyawan →
@@ -571,10 +575,24 @@ murni startup & primitif kripto infallible. Test `matriks_negatif`
 mengunci format untuk kasus tiap method dan menegaskan respons
 400/404 bebas substring `DbErr`/`sqlx`/`SELECT`/nama dialek.
 
-**Sisa penolakan bawaan framework (dicatat apa adanya):** (1) body
-upload yang melampaui `DefaultBodyLimit` 6 MB dapat ditolak lebih dulu
-oleh Axum dengan 413 bawaannya sebelum handler berjalan — berkas 5–6 MB
-tetap tertangani format tunggal oleh handler (413 `PAYLOAD_TOO_LARGE`);
-(2) parameter query id numerik di luar pola path (`?karyawan_id=abc`,
-`?lowongan_id=abc`) masih penolakan deserialisasi Query bawaan Axum —
-nilai numerik ≤ 0 sudah dipetakan ke 400 format tunggal.
+**Dua celah penolakan bawaan framework — TERTUTUP (ronde lanjutan):**
+(1) *Upload besar.* Dulu route upload dilapisi `DefaultBodyLimit` 6 MB,
+sehingga body yang lebih besar dipotong framework lebih dulu dan bisa
+menjawab 413 teks bawaan sebelum handler berjalan. Sekarang ketiga
+route upload memakai `DefaultBodyLimit::disable()` (route lain tidak
+berubah) dan handler `dokumen::unggah` membaca multipart **secara
+streaming per chunk dengan akumulasi terbatas**: berkas yang melewati
+5 MB berhenti dibaca di tengah jalan → **413 `PAYLOAD_TOO_LARGE`
+format tunggal**; total body yang melewati 25 MB juga berhenti dibaca
+→ 413 yang sama — memori tidak pernah menampung body tanpa batas.
+(2) *Query non-numerik.* Dulu parameter query bertipe angka
+(`?karyawan_id=abc`, `?lowongan_id=abc`) ditolak deserialisasi `Query`
+bawaan Axum berupa teks polos. Sekarang semua handler GET
+ber-parameter memakai extractor **`ValidQuery`** (`src/error.rs`,
+pasangan `ValidJson` untuk query): penolakan deserialisasi — nilai
+non-numerik maupun query string rusak — dipetakan ke **400
+`VALIDATION_ERROR` format tunggal**. Test
+`celah_format_error_upload_besar_dan_query_non_numerik` mengunci
+keduanya di kedua backend (unggah 7 MB → 413 JSON tunggal;
+`?karyawan_id=abc` → 400 JSON tunggal; regresi unggah sah & query sah
+tetap 200).

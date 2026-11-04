@@ -12,12 +12,12 @@
 //! memasang ulang pasangan (karyawan, tanggal) yang sama mengganti
 //! shift-nya (upsert, terdokumentasi di Repository).
 use crate::auth::AuthUser;
-use crate::error::{AppError, AppResult, ValidJson};
+use crate::error::{AppError, AppResult, ValidJson, ValidQuery};
 use crate::models::{AktifInput, JamKerjaInput, JamKerjaResponse, RosterInput, RosterResponse};
 use crate::repositories::{JamKerjaRepository, KaryawanRepository, RosterRepository};
 use crate::services::validasi;
 use crate::AppState;
-use axum::{extract::{Path, Query, State}, Json};
+use axum::{extract::{Path, State}, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -75,7 +75,7 @@ async fn roster_resp(st: &AppState, r: crate::entities::roster::Model) -> Roster
     RosterResponse { id: r.id, karyawan_id: r.karyawan_id, karyawan_nama, tanggal: r.tanggal, jam_kerja_id: r.jam_kerja_id, jam_kerja_nama }
 }
 
-pub async fn list_roster(State(st): State<AppState>, _u: AuthUser, Query(q): Query<RosterQuery>) -> AppResult<Json<Vec<RosterResponse>>> {
+pub async fn list_roster(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<RosterQuery>) -> AppResult<Json<Vec<RosterResponse>>> {
     // Query tervalidasi: dari/sampai tanggal kalender sah, dari ≤ sampai.
     let dari = match &q.dari { Some(d) if !d.is_empty() => Some(validasi::validasi_tanggal(d, "dari")?), _ => None };
     let sampai = match &q.sampai { Some(s) if !s.is_empty() => Some(validasi::validasi_tanggal(s, "sampai")?), _ => None };

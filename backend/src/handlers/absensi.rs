@@ -2,11 +2,11 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::handlers::nama_karyawan;
 use crate::models::{AbsensiResponse, KaryawanIdInput, RekapItem};
-use crate::error::ValidJson;
+use crate::error::{ValidJson, ValidQuery};
 use crate::repositories::{AbsensiRepository, JamKerjaRepository, KaryawanRepository, RosterRepository};
 use crate::services::jadwal;
 use crate::AppState;
-use axum::{extract::{Query, State}, Json};
+use axum::{extract::State, Json};
 use chrono::{Datelike, Duration, Local};
 use serde::Deserialize;
 
@@ -52,7 +52,7 @@ async fn resolusi_untuk(st: &AppState, karyawan_id: i32, tanggal: &str, tanggal_
 #[derive(Deserialize)]
 pub struct ListQuery { pub tanggal: Option<String>, pub karyawan_id: Option<i32> }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<AbsensiResponse>>> {
+pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<AbsensiResponse>>> {
     // Query tervalidasi: tanggal bila diisi harus tanggal kalender
     // sah YYYY-MM-DD (mis. 2026-13-40 → 400); karyawan_id positif.
     if let Some(t) = &q.tanggal { if !t.is_empty() { crate::services::validasi::validasi_tanggal(t, "tanggal")?; } }

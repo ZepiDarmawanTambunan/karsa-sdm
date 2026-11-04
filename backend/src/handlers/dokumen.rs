@@ -50,6 +50,13 @@ fn wajib_pengelola(user: &AuthUser) -> AppResult<()> {
     Ok(())
 }
 
+/// Batas total body multipart yang masih dibaca handler. Route
+/// upload menonaktifkan DefaultBodyLimit framework (lihat lib.rs),
+/// jadi batas ditegakkan di sini saat membaca streaming: body yang
+/// melewati angka ini berhenti dibaca dan ditolak 413 — memori tidak
+/// pernah menampung body absurd tanpa batas.
+const MAKS_TOTAL_BODY: usize = 25 * 1024 * 1024;
+
 /// Petakan galat multipart ke format error tunggal: 413 bawaan
 /// (body/field terlalu besar) → PayloadTooLarge; sisanya 400.
 fn petakan_multipart(e: axum::extract::multipart::MultipartError) -> AppError {
@@ -80,20 +87,41 @@ async fn unggah(st: &AppState, user: &AuthUser, pemilik_tipe: &str, raw_id: &str
     let pemilik_id = validasi::parse_id(raw_id, "id pemilik dokumen")?;
     pastikan_pemilik(st, pemilik_tipe, pemilik_id).await?;
 
-    // Baca field multipart SATU kali: "kategori" (teks) & "file".
+    // Baca field multipart SATU kali secara STREAMING per chunk:
+    // "kategori" (teks) & "file". DefaultBodyLimit route ini
+    // dinonaktifkan, jadi batas ditegakkan di sini dengan akumulasi
+    // terbatas — berkas berhenti dibaca begitu melewati 5 MB dan
+    // seluruh body berhenti begitu total melewati MAKS_TOTAL_BODY;
+    // keduanya → 413 PAYLOAD_TOO_LARGE format tunggal.
     let mut kategori: Option<String> = None;
     let mut berkas: Option<(String, Vec<u8>)> = None;
-    while let Some(field) = multipart.next_field().await.map_err(petakan_multipart)? {
+    let mut total: usize = 0;
+    while let Some(mut field) = multipart.next_field().await.map_err(petakan_multipart)? {
         let nama = field.name().unwrap_or("").to_string();
+        let nama_asli = if nama == "file" {
+            Some(field.file_name().map(|s| s.to_string()).unwrap_or_else(|| "berkas".to_string()))
+        } else { None };
+        let mut isi: Vec<u8> = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(petakan_multipart)? {
+            total += chunk.len();
+            if total > MAKS_TOTAL_BODY {
+                return Err(AppError::PayloadTooLarge("ukuran total unggahan melebihi batas maksimal 25 MB".into()));
+            }
+            if nama == "file" {
+                if isi.len() + chunk.len() > validasi::MAKS_UKURAN_DOKUMEN {
+                    return Err(AppError::PayloadTooLarge("ukuran berkas melebihi batas maksimal 5 MB".into()));
+                }
+                isi.extend_from_slice(&chunk);
+            } else if nama == "kategori" {
+                isi.extend_from_slice(&chunk);
+            }
+            // Field lain: dihitung ke total, isinya dibuang.
+        }
         if nama == "kategori" {
-            kategori = Some(field.text().await.map_err(petakan_multipart)?);
+            kategori = Some(String::from_utf8(isi)
+                .map_err(|_| AppError::bad("field 'kategori' harus berupa teks"))?);
         } else if nama == "file" {
-            let nama_asli = field.file_name().map(|s| s.to_string()).unwrap_or_else(|| "berkas".to_string());
-            let bytes = field.bytes().await.map_err(petakan_multipart)?;
-            berkas = Some((nama_asli, bytes.to_vec()));
-        } else {
-            // Field lain diabaikan, tapi tetap dikonsumsi.
-            let _ = field.bytes().await.map_err(petakan_multipart)?;
+            berkas = Some((nama_asli.unwrap_or_else(|| "berkas".to_string()), isi));
         }
     }
 

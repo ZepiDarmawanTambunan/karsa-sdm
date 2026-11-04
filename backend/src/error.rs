@@ -15,8 +15,8 @@
 //! pesan umum. 500 hanya untuk kesalahan server sungguhan.
 use axum::{
     async_trait,
-    extract::{FromRequest, Request},
-    http::StatusCode,
+    extract::{FromRequest, FromRequestParts, Query, Request},
+    http::{request::Parts, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -99,6 +99,31 @@ where
             Err(e) => {
                 eprintln!("[karsa-api] body JSON ditolak: {e}");
                 Err(AppError::bad("Isi permintaan tidak valid: kirim JSON lengkap dengan semua field wajib bertipe benar."))
+            }
+        }
+    }
+}
+
+/// Extractor Query yang memetakan penolakan deserialisasi bawaan Axum
+/// (mis. `?karyawan_id=abc` untuk field angka, atau query string rusak)
+/// ke format error tunggal (400 VALIDATION_ERROR) — pasangan ValidJson
+/// untuk parameter query. Semua handler GET ber-parameter memakai ini,
+/// tidak ada lagi teks penolakan Query bawaan yang bocor ke klien.
+pub struct ValidQuery<T>(pub T);
+
+#[async_trait]
+impl<S, T> FromRequestParts<S> for ValidQuery<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned,
+{
+    type Rejection = AppError;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match Query::<T>::from_request_parts(parts, state).await {
+            Ok(Query(v)) => Ok(ValidQuery(v)),
+            Err(e) => {
+                eprintln!("[karsa-api] query ditolak: {e}");
+                Err(AppError::bad("Parameter query tidak valid: pastikan nilai parameter bertipe benar (parameter id harus berupa angka)."))
             }
         }
     }

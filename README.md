@@ -242,7 +242,10 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
   di-push (menunggu perintah user). Belum ada: deploy publik, lupa
   password via email (jalur pemulihan = reset sandi oleh Admin HR),
   dan ekspor selain CSV cuti.
-- Dua sisa penolakan bawaan Axum dicatat jujur di PENJELASAN_KODE.md
-  §13C: body upload > 6 MB bisa ditolak 413 bawaan framework sebelum
-  handler berjalan, dan query id non-numerik (`?karyawan_id=abc`)
-  masih penolakan deserialisasi Query bawaan.
+- Dua celah penolakan bawaan Axum yang sempat tercatat di
+  PENJELASAN_KODE.md §13C kini **tertutup**: route upload
+  menonaktifkan `DefaultBodyLimit` framework dan handler menegakkan
+  batas sendiri saat membaca multipart streaming (semua 413 kini
+  format tunggal), dan semua handler GET memakai extractor
+  `ValidQuery` sehingga query non-numerik (`?karyawan_id=abc`)
+  menjawab 400 format tunggal — bukan lagi teks bawaan framework.

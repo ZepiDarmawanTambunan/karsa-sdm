@@ -72,18 +72,19 @@ pub fn build_app(state: AppState) -> Router {
         .route("/kinerja", get(handlers::kinerja::list).post(handlers::kinerja::create))
         // Rute statis sebelum pola dinamis kinerja.
         .route("/kinerja/ringkasan-tim", get(handlers::kinerja::ringkasan_tim))
-        // Dokumen & upload (migrasi 005). Route upload dibatasi
-        // DefaultBodyLimit 6 MB (di atas batas berkas 5 MB) agar body
-        // raksasa ditolak lebih awal; penolakan limit bawaan Axum
-        // menghasilkan 413 — di jalur multipart ia dipetakan handler
-        // ke PAYLOAD_TOO_LARGE, tetapi penolakan pada tahap ekstraktor
-        // sebelum handler berjalan dapat tetap berupa respons bawaan.
+        // Dokumen & upload (migrasi 005). HANYA di route-route ini
+        // DefaultBodyLimit framework DINONAKTIFKAN: batas ukuran
+        // ditegakkan handler sendiri saat membaca multipart secara
+        // streaming (berkas > 5 MB dan total body > 25 MB → 413
+        // PAYLOAD_TOO_LARGE format tunggal), supaya TIDAK ADA penolakan
+        // 413 teks bawaan framework yang mendahului handler. Route
+        // non-upload tidak dilapisi apa pun — perilaku bawaannya utuh.
         .route("/karyawan/:id/dokumen", get(handlers::dokumen::list_karyawan)
-            .post(handlers::dokumen::upload_karyawan).layer(DefaultBodyLimit::max(6 * 1024 * 1024)))
+            .post(handlers::dokumen::upload_karyawan).layer(DefaultBodyLimit::disable()))
         .route("/kandidat/:id/dokumen", get(handlers::dokumen::list_kandidat)
-            .post(handlers::dokumen::upload_kandidat).layer(DefaultBodyLimit::max(6 * 1024 * 1024)))
+            .post(handlers::dokumen::upload_kandidat).layer(DefaultBodyLimit::disable()))
         .route("/cuti/:id/dokumen", get(handlers::dokumen::list_cuti)
-            .post(handlers::dokumen::upload_cuti).layer(DefaultBodyLimit::max(6 * 1024 * 1024)))
+            .post(handlers::dokumen::upload_cuti).layer(DefaultBodyLimit::disable()))
         .route("/dokumen/:id/unduh", get(handlers::dokumen::unduh))
         .route("/dokumen/:id", axum::routing::delete(handlers::dokumen::arsip))
         .route("/dokumen/:id/pulihkan", put(handlers::dokumen::pulihkan))

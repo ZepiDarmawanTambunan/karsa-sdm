@@ -1,17 +1,17 @@
 use crate::auth::AuthUser;
-use crate::error::{AppError, AppResult, ValidJson};
+use crate::error::{AppError, AppResult, ValidJson, ValidQuery};
 use crate::services::validasi;
 use crate::models::{KinerjaInput, KinerjaResponse, RingkasanTim};
 use crate::repositories::{KaryawanRepository, KinerjaRepository};
 use crate::AppState;
-use axum::{extract::{Query, State}, Json};
+use axum::{extract::State, Json};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 pub struct ListQuery { pub periode: Option<String> }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<KinerjaResponse>>> {
+pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<KinerjaResponse>>> {
     // Filter periode pada daftar harus format YYYY-MM yang sah.
     if let Some(p) = &q.periode { if !p.is_empty() { validasi::validasi_periode(p, "periode")?; } }
     let repo = KinerjaRepository::new(st.db.clone());

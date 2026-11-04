@@ -1,11 +1,11 @@
 use crate::auth::AuthUser;
-use crate::error::{AppError, AppResult, ValidJson};
+use crate::error::{AppError, AppResult, ValidJson, ValidQuery};
 use crate::services::validasi;
 use crate::handlers::nama_karyawan;
 use crate::models::{CutiInput, CutiResponse, StatusInput};
 use crate::repositories::{CutiRepository, KaryawanRepository};
 use crate::AppState;
-use axum::{extract::{Path, Query, State}, http::{header, StatusCode}, response::IntoResponse, Json};
+use axum::{extract::{Path, State}, http::{header, StatusCode}, response::IntoResponse, Json};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -23,7 +23,7 @@ async fn resp(st: &AppState, c: crate::entities::cuti::Model) -> CutiResponse {
     }
 }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<CutiResponse>>> {
+pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<CutiResponse>>> {
     if let Some(s) = &q.status { if !s.is_empty() { validasi::validasi_status_cuti(s)?; } }
     let repo = CutiRepository::new(st.db.clone());
     let mut out = Vec::new();

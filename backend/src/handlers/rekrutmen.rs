@@ -1,10 +1,10 @@
 use crate::auth::AuthUser;
-use crate::error::{AppError, AppResult, ValidJson};
+use crate::error::{AppError, AppResult, ValidJson, ValidQuery};
 use crate::services::validasi;
 use crate::models::{KandidatInput, KandidatResponse, LowonganInput, LowonganResponse, TahapInput};
 use crate::repositories::{KandidatRepository, LowonganRepository};
 use crate::AppState;
-use axum::{extract::{Path, Query, State}, Json};
+use axum::{extract::{Path, State}, Json};
 use serde::Deserialize;
 
 pub async fn list_lowongan(State(st): State<AppState>, _u: AuthUser) -> AppResult<Json<Vec<LowonganResponse>>> {
@@ -47,7 +47,7 @@ async fn kandidat_resp(st: &AppState, k: crate::entities::kandidat::Model) -> Ka
     };
     KandidatResponse { id: k.id, nama: k.nama, email: k.email, telepon: k.telepon, lowongan_id: k.lowongan_id, posisi, tahap: k.tahap, waktu_wawancara: k.waktu_wawancara }
 }
-pub async fn list_kandidat(State(st): State<AppState>, _u: AuthUser, Query(q): Query<KandidatQuery>) -> AppResult<Json<Vec<KandidatResponse>>> {
+pub async fn list_kandidat(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<KandidatQuery>) -> AppResult<Json<Vec<KandidatResponse>>> {
     // Endpoint ini hanya punya filter lowongan_id (tidak ada param
     // tahap); id relasi bila diisi harus bilangan positif.
     if let Some(lid) = q.lowongan_id { validasi::validasi_id(lid, "lowongan_id")?; }
