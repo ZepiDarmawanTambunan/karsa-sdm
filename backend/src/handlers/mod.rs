@@ -1,5 +1,6 @@
 pub mod absensi;
 pub mod auth;
+pub mod dokumen;
 pub mod cuti;
 pub mod dashboard;
 pub mod jam_kerja;

@@ -11,10 +11,13 @@ use serde::Deserialize;
 pub struct ListQuery { pub search: Option<String>, pub divisi: Option<String>, pub status: Option<String> }
 
 pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<KaryawanResponse>>> {
+    // Query tervalidasi: status bila diisi harus anggota enum.
+    if let Some(s) = &q.status { if !s.is_empty() { validasi::validasi_status_karyawan(s)?; } }
     let repo = KaryawanRepository::new(st.db.clone());
     Ok(Json(repo.list(q.search.as_deref(), q.divisi.as_deref(), q.status.as_deref()).await?))
 }
-pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(id): Path<i32>) -> AppResult<Json<KaryawanResponse>> {
+pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>) -> AppResult<Json<KaryawanResponse>> {
+    let id = validasi::parse_id(&raw, "id karyawan")?;
     let repo = KaryawanRepository::new(st.db.clone());
     repo.find_by_id(id).await?.map(Json).ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))
 }
@@ -28,7 +31,8 @@ pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): V
     }
     Ok(Json(repo.create(&body).await?))
 }
-pub async fn update(State(st): State<AppState>, _u: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
+pub async fn update(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
+    let id = validasi::parse_id(&raw, "id karyawan")?;
     validasi::validasi_karyawan(&body)?;
     let repo = KaryawanRepository::new(st.db.clone());
     if let Some(lain) = repo.find_by_email(&body.email).await? {
@@ -56,7 +60,8 @@ pub async fn hapus_tidak_didukung() -> axum::response::Response {
 /// (absensi, cuti, payroll, kinerja, onboarding) tidak dihapus, melainkan
 /// dinonaktifkan: riwayatnya tetap utuh. Hanya Admin HR yang boleh
 /// (peran lain 403 — pola yang sama seperti persetujuan cuti).
-pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<StatusInput>) -> AppResult<Json<KaryawanResponse>> {
+pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<StatusInput>) -> AppResult<Json<KaryawanResponse>> {
+    let id = validasi::parse_id(&raw, "id karyawan")?;
     if user.peran != "Admin HR" {
         return Err(AppError::Forbidden("hanya Admin HR yang boleh mengaktifkan/menonaktifkan karyawan".into()));
     }

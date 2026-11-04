@@ -32,6 +32,7 @@ async fn resp(st: &AppState, p: crate::entities::payroll::Model) -> PayrollRespo
 }
 
 pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<PayrollResponse>>> {
+    if let Some(p) = &q.periode { if !p.is_empty() { validasi::validasi_periode(p, "periode")?; } }
     let repo = PayrollRepository::new(st.db.clone());
     let mut out = Vec::new();
     for p in repo.list(q.periode.as_deref()).await? { out.push(resp(&st, p).await); }
@@ -53,7 +54,8 @@ pub async fn generate(State(st): State<AppState>, _u: AuthUser, ValidJson(body):
     Ok(Json(out))
 }
 
-pub async fn update_status(State(st): State<AppState>, _u: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<StatusInput>) -> AppResult<Json<PayrollResponse>> {
+pub async fn update_status(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<StatusInput>) -> AppResult<Json<PayrollResponse>> {
+    let id = validasi::parse_id(&raw, "id payroll")?;
     validasi::validasi_status_payroll(&body.status)?;
     let repo = PayrollRepository::new(st.db.clone());
     let p = repo.update_status(id, &body.status).await?.ok_or_else(|| AppError::not_found("payroll tidak ditemukan"))?;

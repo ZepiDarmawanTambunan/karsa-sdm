@@ -31,7 +31,7 @@ pub fn create_token(secret: &str, id: i32, nama: &str, email: &str, peran: &str)
 }
 
 #[derive(Debug, Clone)]
-pub struct AuthUser { pub id: i32, pub nama: String, pub email: String, pub peran: String }
+pub struct AuthUser { pub id: i32, pub nama: String, pub email: String, pub peran: String, pub karyawan_id: Option<i32> }
 
 #[async_trait]
 impl FromRequestParts<crate::AppState> for AuthUser {
@@ -56,6 +56,6 @@ impl FromRequestParts<crate::AppState> for AuthUser {
         if !user.aktif {
             return Err(AppError::Unauthorized("akun dinonaktifkan; hubungi Admin HR untuk mengaktifkan kembali".into()));
         }
-        Ok(AuthUser { id: user.id, nama: user.nama, email: user.email, peran: user.peran })
+        Ok(AuthUser { id: user.id, nama: user.nama, email: user.email, peran: user.peran, karyawan_id: user.karyawan_id })
     }
 }

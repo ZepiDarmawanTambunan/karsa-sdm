@@ -63,6 +63,7 @@ pub async fn list(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<
 pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<PenggunaCreateInput>) -> AppResult<Json<PenggunaResponse>> {
     wajib_admin(&user)?;
     validasi::validasi_akun(&body.nama, &body.email, &body.peran)?;
+    if let Some(kid) = body.karyawan_id { validasi::validasi_id(kid, "karyawan_id")?; }
     validasi::validasi_sandi(&body.password, "password")?;
     let repo = UserRepository::new(st.db.clone());
     if repo.find_by_email(&body.email).await?.is_some() {
@@ -73,9 +74,11 @@ pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body):
     Ok(Json(resp(&st, dibuat).await))
 }
 
-pub async fn update(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<PenggunaUpdateInput>) -> AppResult<Json<PenggunaResponse>> {
+pub async fn update(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<PenggunaUpdateInput>) -> AppResult<Json<PenggunaResponse>> {
+    let id = validasi::parse_id(&raw, "id pengguna")?;
     wajib_admin(&user)?;
     validasi::validasi_akun(&body.nama, &body.email, &body.peran)?;
+    if let Some(kid) = body.karyawan_id { validasi::validasi_id(kid, "karyawan_id")?; }
     let repo = UserRepository::new(st.db.clone());
     let target = repo.find_by_id(id).await?
         .ok_or_else(|| AppError::not_found("akun pengguna tidak ditemukan"))?;
@@ -97,7 +100,8 @@ pub async fn update(State(st): State<AppState>, user: AuthUser, Path(id): Path<i
 /// Reset kata sandi oleh Admin HR (PUT /api/pengguna/:id/sandi).
 /// Ini jalur PEMULIHAN resmi karena email pemulihan belum tersambung:
 /// karyawan yang lupa sandi meminta Admin menetapkannya ulang.
-pub async fn reset_sandi(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<SandiBaruInput>) -> AppResult<Json<Value>> {
+pub async fn reset_sandi(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<SandiBaruInput>) -> AppResult<Json<Value>> {
+    let id = validasi::parse_id(&raw, "id pengguna")?;
     wajib_admin(&user)?;
     validasi::validasi_sandi(&body.sandi_baru, "sandi_baru")?;
     let repo = UserRepository::new(st.db.clone());
@@ -112,7 +116,8 @@ pub async fn reset_sandi(State(st): State<AppState>, user: AuthUser, Path(id): P
 /// - Admin HR aktif TERAKHIR tidak dapat dinonaktifkan (400).
 /// Akun nonaktif: login ditolak 401 dan token lamanya langsung mati
 /// (ekstraktor AuthUser mengecek status ini di setiap request).
-pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<StatusAkunInput>) -> AppResult<Json<PenggunaResponse>> {
+pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<StatusAkunInput>) -> AppResult<Json<PenggunaResponse>> {
+    let id = validasi::parse_id(&raw, "id pengguna")?;
     wajib_admin(&user)?;
     let repo = UserRepository::new(st.db.clone());
     let target = repo.find_by_id(id).await?

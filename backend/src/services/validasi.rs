@@ -26,6 +26,74 @@ pub const STATUS_PAYROLL: [&str; 2] = ["Proses", "Terbayar"];
 pub const STATUS_LOWONGAN: [&str; 2] = ["Aktif", "Ditutup"];
 pub const TAHAP_KANDIDAT: [&str; 6] = ["Melamar", "Screening", "Wawancara", "Offering", "Diterima", "Ditolak"];
 
+// ---------- Dokumen (migrasi 005): kategori per pemilik — SATU sumber ----------
+pub const PEMILIK_KARYAWAN: &str = "KARYAWAN";
+pub const PEMILIK_KANDIDAT: &str = "KANDIDAT";
+pub const PEMILIK_CUTI: &str = "CUTI";
+pub const KATEGORI_KARYAWAN: [&str; 11] = ["KTP", "KK", "NPWP", "Ijazah", "Transkrip Nilai", "Foto", "CV", "Kontrak Kerja", "Paklaring", "Sertifikat", "Lainnya"];
+pub const KATEGORI_KANDIDAT: [&str; 2] = ["CV", "Lainnya"];
+pub const KATEGORI_CUTI: [&str; 2] = ["Surat Dokter", "Bukti Lainnya"];
+/// Batas ukuran berkas dokumen: 5 MB.
+pub const MAKS_UKURAN_DOKUMEN: usize = 5 * 1024 * 1024;
+
+/// Kategori harus sah untuk tipe pemiliknya; selain itu 400.
+pub fn validasi_kategori_dokumen(pemilik_tipe: &str, kategori: &str) -> AppResult<()> {
+    let daftar: &[&str] = match pemilik_tipe {
+        PEMILIK_KARYAWAN => &KATEGORI_KARYAWAN,
+        PEMILIK_KANDIDAT => &KATEGORI_KANDIDAT,
+        PEMILIK_CUTI => &KATEGORI_CUTI,
+        _ => return Err(AppError::bad("tipe pemilik dokumen tidak valid")),
+    };
+    validasi_enum(kategori, "kategori", daftar)
+}
+
+/// Deteksi tipe berkas dari MAGIC BYTES (bukan ekstensi/nama berkas).
+/// Mengembalikan (mime, ekstensi kanonik) atau None bila tak dikenal.
+pub fn deteksi_tipe(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.starts_with(b"%PDF") {
+        Some(("application/pdf", "pdf"))
+    } else if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        Some(("image/jpeg", "jpg"))
+    } else if bytes.len() >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 {
+        Some(("image/png", "png"))
+    } else if bytes.len() >= 4 && bytes[0] == 0xD0 && bytes[1] == 0xCF && bytes[2] == 0x11 && bytes[3] == 0xE0 {
+        Some(("application/msword", "doc"))
+    } else if bytes.len() >= 4 && &bytes[..4] == b"PK\x03\x04" {
+        Some(("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"))
+    } else {
+        None
+    }
+}
+
+/// Tipe berkas yang diizinkan per pemilik: KARYAWAN & CUTI hanya
+/// PDF/JPEG/PNG; KANDIDAT boleh tambahan DOC/DOCX (CV).
+pub fn tipe_dokumen_diizinkan(pemilik_tipe: &str, mime: &str) -> bool {
+    match mime {
+        "application/pdf" | "image/jpeg" | "image/png" => true,
+        "application/msword" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => pemilik_tipe == PEMILIK_KANDIDAT,
+        _ => false,
+    }
+}
+
+/// Pola SATU untuk semua id pada path: string mentah dari Axum
+/// diparse di sini — gagal parse / bukan bilangan / <= 0 → 400
+/// "{label} tidak valid" dalam format error tunggal (bukan teks
+/// penolakan bawaan Axum untuk Path<i32>).
+pub fn parse_id(raw: &str, label: &str) -> AppResult<i32> {
+    let v: i64 = raw.trim().parse()
+        .map_err(|_| AppError::bad(format!("{label} tidak valid")))?;
+    if v <= 0 || v > i32::MAX as i64 {
+        return Err(AppError::bad(format!("{label} tidak valid")));
+    }
+    Ok(v as i32)
+}
+
+/// Id numerik dari body JSON: harus bilangan positif (> 0) → 400.
+pub fn validasi_id(v: i32, field: &str) -> AppResult<()> {
+    if v <= 0 { return Err(AppError::bad(format!("{field} tidak valid"))); }
+    Ok(())
+}
+
 fn wajib(v: &str, field: &str) -> AppResult<()> {
     if v.trim().is_empty() { return Err(AppError::bad(format!("{field} wajib diisi"))); }
     Ok(())

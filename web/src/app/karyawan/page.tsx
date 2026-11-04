@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
-import { api, asList, errMsg, rupiah, type Karyawan } from "@/lib/api";
+import DokumenPanel from "@/components/DokumenPanel";
+import { api, asList, errMsg, rupiah, KATEGORI_KARYAWAN, type Karyawan } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
 // Status karyawan adalah ENUM domain tetap (bukan data) — daftar divisi
@@ -13,6 +14,7 @@ const EMPTY: Partial<Karyawan> = { nama: "", email: "", telepon: "", divisi: "",
 export default function KaryawanPage() {
   const user = useAuth((s) => s.user);
   const isAdminHR = (user?.peran || "") === "Admin HR";
+  const bisaUnggahDokumen = isAdminHR || (user?.peran || "") === "Manajer";
   const [list, setList] = useState<Karyawan[]>([]);
   const [divisiList, setDivisiList] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -167,6 +169,17 @@ export default function KaryawanPage() {
                 <button className="btn ghost" type="button" onClick={() => setForm(null)}>Batal</button>
               </div>
             </form>
+            {/* Dokumen hanya untuk karyawan yang sudah tersimpan (mode edit);
+                panel ditaruh di luar <form> karyawan agar form unggahnya tidak bersarang. */}
+            {form.id ? (
+              <DokumenPanel
+                pemilikTipe="KARYAWAN"
+                pemilikId={form.id}
+                kategoriList={KATEGORI_KARYAWAN}
+                bisaUnggah={bisaUnggahDokumen}
+                bisaArsip={isAdminHR}
+              />
+            ) : null}
           </div>
         </div>
       )}

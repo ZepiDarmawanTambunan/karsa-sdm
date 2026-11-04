@@ -24,7 +24,8 @@ pub async fn create_lowongan(State(st): State<AppState>, _u: AuthUser, ValidJson
     Ok(Json(LowonganResponse { id: l.id, posisi: l.posisi, divisi: l.divisi, penempatan: l.penempatan, status: l.status, jumlah_kandidat: 0 }))
 }
 
-pub async fn update_lowongan(State(st): State<AppState>, _u: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<LowonganInput>) -> AppResult<Json<LowonganResponse>> {
+pub async fn update_lowongan(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<LowonganInput>) -> AppResult<Json<LowonganResponse>> {
+    let id = validasi::parse_id(&raw, "id lowongan")?;
     validasi::validasi_lowongan(&body)?;
     let repo = LowonganRepository::new(st.db.clone());
     let kandidat = KandidatRepository::new(st.db.clone());
@@ -47,6 +48,9 @@ async fn kandidat_resp(st: &AppState, k: crate::entities::kandidat::Model) -> Ka
     KandidatResponse { id: k.id, nama: k.nama, email: k.email, telepon: k.telepon, lowongan_id: k.lowongan_id, posisi, tahap: k.tahap, waktu_wawancara: k.waktu_wawancara }
 }
 pub async fn list_kandidat(State(st): State<AppState>, _u: AuthUser, Query(q): Query<KandidatQuery>) -> AppResult<Json<Vec<KandidatResponse>>> {
+    // Endpoint ini hanya punya filter lowongan_id (tidak ada param
+    // tahap); id relasi bila diisi harus bilangan positif.
+    if let Some(lid) = q.lowongan_id { validasi::validasi_id(lid, "lowongan_id")?; }
     let repo = KandidatRepository::new(st.db.clone());
     let mut out = Vec::new();
     for k in repo.list(q.lowongan_id).await? { out.push(kandidat_resp(&st, k).await); }
@@ -54,13 +58,15 @@ pub async fn list_kandidat(State(st): State<AppState>, _u: AuthUser, Query(q): Q
 }
 pub async fn create_kandidat(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KandidatInput>) -> AppResult<Json<KandidatResponse>> {
     validasi::validasi_kandidat(&body)?;
+    validasi::validasi_id(body.lowongan_id, "lowongan_id")?;
     let lowongan = LowonganRepository::new(st.db.clone()).find_by_id(body.lowongan_id).await?
         .ok_or_else(|| AppError::not_found("lowongan tidak ditemukan"))?;
     let repo = KandidatRepository::new(st.db.clone());
     let k = repo.create(&body, &lowongan.posisi).await?;
     Ok(Json(kandidat_resp(&st, k).await))
 }
-pub async fn update_tahap(State(st): State<AppState>, _u: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<TahapInput>) -> AppResult<Json<KandidatResponse>> {
+pub async fn update_tahap(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<TahapInput>) -> AppResult<Json<KandidatResponse>> {
+    let id = validasi::parse_id(&raw, "id kandidat")?;
     validasi::validasi_tahap(&body.tahap)?;
     let repo = KandidatRepository::new(st.db.clone());
     let k = repo.update_tahap(id, &body.tahap).await?.ok_or_else(|| AppError::not_found("kandidat tidak ditemukan"))?;

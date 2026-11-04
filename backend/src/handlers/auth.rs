@@ -36,6 +36,7 @@ pub async fn me(user: AuthUser) -> Json<UserPublic> {
 /// Inilah jalur mandiri; jalur pemulihan bila lupa = reset oleh
 /// Admin HR lewat manajemen akun (email belum tersambung).
 pub async fn ganti_sandi(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<GantiSandiInput>) -> AppResult<Json<Value>> {
+    require_non_empty(&body.sandi_lama, "sandi_lama")?;
     let repo = UserRepository::new(st.db.clone());
     let akun = repo.find_by_id(user.id).await?
         .ok_or_else(|| AppError::Unauthorized("sesi tidak valid; silakan login kembali".into()))?;

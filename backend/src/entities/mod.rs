@@ -9,3 +9,4 @@ pub mod lowongan;
 pub mod kandidat;
 pub mod kinerja;
 pub mod onboarding;
+pub mod dokumen;

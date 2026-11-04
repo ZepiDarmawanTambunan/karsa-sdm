@@ -43,7 +43,8 @@ pub async fn create_pola(State(st): State<AppState>, user: AuthUser, ValidJson(b
     Ok(Json(repo.create(&body).await?))
 }
 
-pub async fn update_pola(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<JamKerjaInput>) -> AppResult<Json<JamKerjaResponse>> {
+pub async fn update_pola(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<JamKerjaInput>) -> AppResult<Json<JamKerjaResponse>> {
+    let id = validasi::parse_id(&raw, "id pola jam kerja")?;
     wajib_pengelola(&user)?;
     validasi::validasi_jam_kerja(&body)?;
     let repo = JamKerjaRepository::new(st.db.clone());
@@ -58,7 +59,8 @@ pub async fn update_pola(State(st): State<AppState>, user: AuthUser, Path(id): P
 /// Nonaktifkan/aktifkan pola (PUT /jam-kerja/:id/status). Pola
 /// nonaktif tidak bisa dipasang ke roster BARU; roster lama yang
 /// sudah terpasang tetap dihormati saat check-in.
-pub async fn update_status_pola(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>, ValidJson(body): ValidJson<AktifInput>) -> AppResult<Json<JamKerjaResponse>> {
+pub async fn update_status_pola(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<AktifInput>) -> AppResult<Json<JamKerjaResponse>> {
+    let id = validasi::parse_id(&raw, "id pola jam kerja")?;
     wajib_pengelola(&user)?;
     let repo = JamKerjaRepository::new(st.db.clone());
     repo.update_aktif(id, body.aktif).await?.map(Json).ok_or_else(|| AppError::not_found("pola jam kerja tidak ditemukan"))
@@ -74,6 +76,13 @@ async fn roster_resp(st: &AppState, r: crate::entities::roster::Model) -> Roster
 }
 
 pub async fn list_roster(State(st): State<AppState>, _u: AuthUser, Query(q): Query<RosterQuery>) -> AppResult<Json<Vec<RosterResponse>>> {
+    // Query tervalidasi: dari/sampai tanggal kalender sah, dari ≤ sampai.
+    let dari = match &q.dari { Some(d) if !d.is_empty() => Some(validasi::validasi_tanggal(d, "dari")?), _ => None };
+    let sampai = match &q.sampai { Some(s) if !s.is_empty() => Some(validasi::validasi_tanggal(s, "sampai")?), _ => None };
+    if let (Some(d), Some(s)) = (dari, sampai) {
+        if d > s { return Err(AppError::bad("tanggal 'dari' tidak boleh lebih akhir dari 'sampai'")); }
+    }
+    if let Some(kid) = q.karyawan_id { validasi::validasi_id(kid, "karyawan_id")?; }
     let repo = RosterRepository::new(st.db.clone());
     let rows = repo.list(q.dari.as_deref(), q.sampai.as_deref(), q.karyawan_id).await?;
     let mut out = Vec::new();
@@ -87,6 +96,8 @@ pub async fn list_roster(State(st): State<AppState>, _u: AuthUser, Query(q): Que
 pub async fn create_roster(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<RosterInput>) -> AppResult<Json<RosterResponse>> {
     wajib_pengelola(&user)?;
     validasi::validasi_roster(&body)?;
+    validasi::validasi_id(body.karyawan_id, "karyawan_id")?;
+    validasi::validasi_id(body.jam_kerja_id, "jam_kerja_id")?;
     let kary = KaryawanRepository::new(st.db.clone());
     kary.find_by_id(body.karyawan_id).await?
         .ok_or_else(|| AppError::not_found("karyawan untuk roster tidak ditemukan"))?;
@@ -107,7 +118,8 @@ pub async fn create_roster(State(st): State<AppState>, user: AuthUser, ValidJson
 /// Hapus roster (DELETE /roster/:id) — jadwal ke depan, bukan
 /// riwayat, jadi boleh dihapus. Riwayat absensi yang sudah telanjur
 /// tercatat dari roster ini tidak berubah (punya snapshot sendiri).
-pub async fn delete_roster(State(st): State<AppState>, user: AuthUser, Path(id): Path<i32>) -> AppResult<Json<Value>> {
+pub async fn delete_roster(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>) -> AppResult<Json<Value>> {
+    let id = validasi::parse_id(&raw, "id roster")?;
     wajib_pengelola(&user)?;
     let repo = RosterRepository::new(st.db.clone());
     if repo.delete(id).await? {

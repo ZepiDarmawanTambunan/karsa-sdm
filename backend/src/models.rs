@@ -127,6 +127,16 @@ pub struct KinerjaInput { pub karyawan_id: i32, pub periode: String, pub skor: i
 #[derive(Serialize)]
 pub struct RingkasanTim { pub divisi: String, pub rata_rata: f64, pub jumlah: i64 }
 
+// ---------- Dokumen (migrasi 005) ----------
+// Respons metadata dokumen: TANPA nama_simpan / path fisik — itu
+// detail penyimpanan internal; unduh hanya lewat GET /dokumen/:id/unduh.
+#[derive(Serialize)]
+pub struct DokumenResponse {
+    pub id: i32, pub pemilik_tipe: String, pub pemilik_id: i32, pub kategori: String,
+    pub nama_asli: String, pub mime: String, pub ukuran: i64,
+    pub diupload_oleh: String, pub aktif: bool, pub dibuat_pada: String,
+}
+
 // ---------- Dashboard ----------
 #[derive(Serialize)]
 pub struct GrafikItem { pub tanggal: String, pub hari: String, pub hadir: i64, pub terlambat: i64, pub izin: i64 }

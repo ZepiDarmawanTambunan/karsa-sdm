@@ -1,16 +1,54 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
-import { api, asList, errMsg, type Kandidat, type Lowongan } from "@/lib/api";
+import DokumenPanel from "@/components/DokumenPanel";
+import { api, asList, errMsg, KATEGORI_KANDIDAT, type Dokumen, type Kandidat, type Lowongan } from "@/lib/api";
+import { useAuth } from "@/store/auth";
 
 const TAHAP = ["Melamar", "Screening", "Wawancara", "Offering", "Diterima", "Ditolak"];
 
+/**
+ * Penanda CV per kandidat: memuat daftar dokumen kandidat itu sendiri
+ * (GET /kandidat/:id/dokumen) dan menampilkan "CV ✓" bila ada dokumen
+ * berkategori CV. Kegagalan muat ditampilkan terbuka, bukan didiamkan.
+ */
+function PenandaCv({ kandidatId, refreshKey }: { kandidatId: number; refreshKey: number }) {
+  const [adaCv, setAdaCv] = useState<boolean | null>(null);
+  const [gagal, setGagal] = useState("");
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const docs = asList<Dokumen>(await api.get(`/kandidat/${kandidatId}/dokumen`));
+        if (!batal) { setAdaCv(docs.some((d) => d.kategori === "CV")); setGagal(""); }
+      } catch (e) {
+        if (!batal) { setAdaCv(null); setGagal(errMsg(e)); }
+      }
+    })();
+    return () => { batal = true; };
+  }, [kandidatId, refreshKey]);
+  if (gagal) return <div style={{ fontSize: 12, marginTop: 6 }}>⚠️ Dokumen gagal dimuat: {gagal}</div>;
+  if (adaCv === null) return <div style={{ fontSize: 12, marginTop: 6, opacity: 0.7 }}>Memeriksa CV…</div>;
+  return (
+    <div style={{ marginTop: 6 }}>
+      {adaCv
+        ? <span className="chip aktif">CV ✓</span>
+        : <span className="chip menunggu">Belum ada CV</span>}
+    </div>
+  );
+}
+
 export default function RekrutmenPage() {
+  const user = useAuth((s) => s.user);
+  const isAdminHR = (user?.peran || "") === "Admin HR";
+  const bisaUnggahDokumen = isAdminHR || (user?.peran || "") === "Manajer";
   const [lowongan, setLowongan] = useState<Lowongan[]>([]);
   const [kandidat, setKandidat] = useState<Kandidat[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [panelKandidat, setPanelKandidat] = useState<Kandidat | null>(null);
+  const [refreshDok, setRefreshDok] = useState(0);
   const [form, setForm] = useState({ nama: "", email: "", telepon: "", lowongan_id: 0 });
 
   const load = useCallback(async () => {
@@ -92,10 +130,17 @@ export default function RekrutmenPage() {
                   <b>{k.nama}</b>
                   <div>{k.posisi || "—"}</div>
                   {k.email && <div style={{ opacity: 0.8 }}>{k.email}</div>}
+                  <PenandaCv kandidatId={k.id} refreshKey={refreshDok} />
                   <div className="rowflex" style={{ marginTop: 8 }}>
                     {k.tahap !== "Diterima" && k.tahap !== "Ditolak" && (
                       <button className="btn small" onClick={() => majukan(k)}>Majukan →</button>
                     )}
+                    <button
+                      className="btn small mustard"
+                      onClick={() => setPanelKandidat((p) => (p?.id === k.id ? null : k))}
+                    >
+                      {panelKandidat?.id === k.id ? "Tutup Dokumen" : "Dokumen/CV"}
+                    </button>
                   </div>
                   <label style={{ marginTop: 8 }}>Pindah ke tahap</label>
                   <select value={k.tahap} onChange={(e) => pindah(k, e.target.value)}>
@@ -107,6 +152,21 @@ export default function RekrutmenPage() {
           );
         })}
       </div>
+
+      {panelKandidat && (
+        <div style={{ marginTop: 18 }}>
+          <h2 style={{ marginBottom: 0 }}>Dokumen — {panelKandidat.nama}</h2>
+          <DokumenPanel
+            key={panelKandidat.id}
+            pemilikTipe="KANDIDAT"
+            pemilikId={panelKandidat.id}
+            kategoriList={KATEGORI_KANDIDAT}
+            bisaUnggah={bisaUnggahDokumen}
+            bisaArsip={isAdminHR}
+            onBerubah={() => setRefreshDok((n) => n + 1)}
+          />
+        </div>
+      )}
     </AppShell>
   );
 }

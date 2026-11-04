@@ -42,12 +42,14 @@ pub const MIGRATIONS_MYSQL: &[(&str, &str)] = &[
     ("002_snapshot", include_str!("../migrations/mysql/002_snapshot.sql")),
     ("003_akun_aktif", include_str!("../migrations/mysql/003_akun_aktif.sql")),
     ("004_jam_kerja", include_str!("../migrations/mysql/004_jam_kerja.sql")),
+    ("005_dokumen", include_str!("../migrations/mysql/005_dokumen.sql")),
 ];
 pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[
     ("001_init", include_str!("../migrations/sqlite/001_init.sql")),
     ("002_snapshot", include_str!("../migrations/sqlite/002_snapshot.sql")),
     ("003_akun_aktif", include_str!("../migrations/sqlite/003_akun_aktif.sql")),
     ("004_jam_kerja", include_str!("../migrations/sqlite/004_jam_kerja.sql")),
+    ("005_dokumen", include_str!("../migrations/sqlite/005_dokumen.sql")),
 ];
 
 fn migrations_for(d: Dialect) -> &'static [(&'static str, &'static str)] {

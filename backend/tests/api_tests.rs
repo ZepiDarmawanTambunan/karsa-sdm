@@ -14,6 +14,12 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 async fn test_app(name: &str) -> Router {
+    // Folder unggahan dokumen: unik per PROSES test run (pid), dipakai
+    // bersama semua test di run ini — nama berkas UUID membuat tidak
+    // ada tabrakan antar test, dan penyetelan env yang sama dari
+    // banyak thread test tidak saling menimpa nilai berbeda.
+    let upload_dir = std::env::temp_dir().join(format!("karsa-upload-test-{}", std::process::id()));
+    std::env::set_var("UPLOAD_DIR", upload_dir.display().to_string());
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     if std::env::var("KARSA_TEST_BACKEND").as_deref() == Ok("mysql") {
         let base = std::env::var("KARSA_TEST_MYSQL_BASE")
@@ -817,5 +823,246 @@ async fn jam_kerja_fixed_shift_roster_dan_snapshot() {
     assert_eq!(s, StatusCode::OK, "{v}");
     let (s, v) = req(&app, Method::DELETE, &format!("/api/roster/{roster_id}"), Some(&admin), None).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+}
+
+/// Bangun body multipart manual (field teks "kategori" + field berkas
+/// "file") dan kirim; mengembalikan (status, JSON respons).
+async fn unggah_dok(app: &Router, uri: &str, token: Option<&str>, kategori: &str, filename: &str, bytes: &[u8]) -> (StatusCode, Value) {
+    let boundary = "----karsatestboundary1234";
+    let mut body: Vec<u8> = Vec::new();
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"kategori\"\r\n\r\n{kategori}\r\n").as_bytes());
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let mut b = Request::builder().method(Method::POST).uri(uri);
+    if let Some(t) = token { b = b.header(header::AUTHORIZATION, format!("Bearer {t}")); }
+    let req = b.header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}")).body(Body::from(body)).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let raw = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&raw).unwrap_or(Value::Null))
+}
+
+/// Unduh berkas mentah: (status, byte body, content-type).
+async fn req_unduh(app: &Router, uri: &str, token: Option<&str>) -> (StatusCode, Vec<u8>, Option<String>) {
+    let mut b = Request::builder().method(Method::GET).uri(uri);
+    if let Some(t) = token { b = b.header(header::AUTHORIZATION, format!("Bearer {t}")); }
+    let req = b.body(Body::empty()).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let ctype = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+    let raw = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, raw.to_vec(), ctype)
+}
+
+#[tokio::test]
+async fn dokumen_upload_unduh_arsip() {
+    let app = test_app("dokumen").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let manajer = token(&app, "manajer@karsa.id", "manajer123").await;
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+
+    let (s, list) = req(&app, Method::GET, "/api/karyawan?search=Dewi", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let kid = list[0]["id"].as_i64().unwrap();
+
+    // Unggah PDF asli oleh Admin -> 200, metadata benar, TANPA nama_simpan.
+    let pdf: &[u8] = b"%PDF-1.4\n% berkas ktp uji karsa\n%%EOF";
+    let (s, v) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), "KTP", "ktp.pdf", pdf).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["pemilik_tipe"], "KARYAWAN");
+    assert_eq!(v["pemilik_id"], kid);
+    assert_eq!(v["kategori"], "KTP");
+    assert_eq!(v["nama_asli"], "ktp.pdf");
+    assert_eq!(v["mime"], "application/pdf");
+    assert_eq!(v["ukuran"], pdf.len() as i64);
+    assert_eq!(v["diupload_oleh"], "Rani Kusuma");
+    assert_eq!(v["aktif"], true);
+    assert!(!v.to_string().contains("nama_simpan"), "respons tidak boleh memuat nama_simpan: {v}");
+    let did = v["id"].as_i64().unwrap();
+
+    // Daftar memuatnya.
+    let (s, rows) = req(&app, Method::GET, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    assert!(rows.as_array().unwrap().iter().any(|r| r["id"].as_i64() == Some(did)));
+
+    // Unduh -> byte identik + content-type dari metadata.
+    let (s, raw, ctype) = req_unduh(&app, &format!("/api/dokumen/{did}/unduh"), Some(&admin)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(raw, pdf);
+    assert_eq!(ctype.as_deref(), Some("application/pdf"));
+
+    // Unggah oleh peran Karyawan ke route karyawan -> 403 format tunggal.
+    let (s, v) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&kary), "KTP", "ktp2.pdf", pdf).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    assert_format_error(&v);
+
+    // PDF palsu (teks biasa bernama .pdf) -> 415 dari magic bytes.
+    let (s, v) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), "KTP", "palsu.pdf", b"ini teks biasa, bukan pdf").await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{v}");
+    assert_eq!(v["error"]["code"], "UNSUPPORTED_MEDIA_TYPE");
+
+    // DOCX (PK zip) untuk karyawan -> 415 (hanya kandidat yang boleh).
+    let mut docx: Vec<u8> = b"PK\x03\x04".to_vec();
+    docx.extend_from_slice(b"isi-zip-docx-uji");
+    let (s, _) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), "CV", "cv.docx", &docx).await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    // Ukuran > 5 MB -> 413.
+    let mut besar: Vec<u8> = b"%PDF-1.4\n".to_vec();
+    besar.resize(5 * 1024 * 1024 + 16, b'a');
+    let (s, v) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), "KTP", "besar.pdf", &besar).await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{v}");
+    assert_eq!(v["error"]["code"], "PAYLOAD_TOO_LARGE");
+
+    // Kategori ngawur -> 400; pemilik tidak ada -> 404.
+    let (s, v) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), "Ngawur", "ktp.pdf", pdf).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    let (s, v) = unggah_dok(&app, "/api/karyawan/999999/dokumen", Some(&admin), "KTP", "ktp.pdf", pdf).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+
+    // Arsip oleh Manajer -> 403; oleh Admin -> 200 aktif=false.
+    let (s, v) = req(&app, Method::DELETE, &format!("/api/dokumen/{did}"), Some(&manajer), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    let (s, v) = req(&app, Method::DELETE, &format!("/api/dokumen/{did}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["aktif"], false);
+
+    // Daftar aktif kosong lagi; unduh oleh Manajer -> 404 (arsip hanya
+    // terlihat Admin HR); unduh oleh Admin tetap bisa & identik.
+    let (s, rows) = req(&app, Method::GET, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!rows.as_array().unwrap().iter().any(|r| r["id"].as_i64() == Some(did)), "dokumen arsip tidak boleh tampil di daftar aktif");
+    let (s, _, _) = req_unduh(&app, &format!("/api/dokumen/{did}/unduh"), Some(&manajer)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, raw, _) = req_unduh(&app, &format!("/api/dokumen/{did}/unduh"), Some(&admin)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(raw, pdf);
+
+    // Pulihkan oleh Admin -> 200; pulihkan lagi -> 409; unduh Manajer pulih.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/dokumen/{did}/pulihkan"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["aktif"], true);
+    let (s, v) = req(&app, Method::PUT, &format!("/api/dokumen/{did}/pulihkan"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_format_error(&v);
+    let (s, raw, _) = req_unduh(&app, &format!("/api/dokumen/{did}/unduh"), Some(&manajer)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(raw, pdf);
+}
+
+#[tokio::test]
+async fn cuti_sakit_wajib_lampiran() {
+    let app = test_app("cutisakit").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+
+    let (s, v) = req(&app, Method::POST, "/api/karyawan", Some(&admin), Some(json!({
+        "nama": "Sakit Orang", "email": "sakit.orang@karsa.id", "telepon": "0812",
+        "divisi": "Produksi", "jabatan": "Operator", "status": "Aktif",
+        "tanggal_masuk": "2024-01-10", "gaji_pokok": 6000000 }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let kid = v["id"].as_i64().unwrap();
+
+    // Cuti Sakit 3 hari (durasi inklusif) diajukan.
+    let (s, c) = req(&app, Method::POST, "/api/cuti", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "Sakit", "tanggal_mulai": "2027-03-01",
+        "tanggal_selesai": "2027-03-03", "alasan": "Demam tinggi" }))).await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    let cid = c["id"].as_i64().unwrap();
+
+    // Tanpa lampiran: persetujuan -> 400 dengan pesan beralasan.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/cuti/{cid}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("Surat Dokter"), "{v}");
+
+    // Unggah lampiran Surat Dokter (PDF) — boleh peran login mana pun.
+    let pdf: &[u8] = b"%PDF-1.4\n% surat dokter uji\n%%EOF";
+    let (s, v) = unggah_dok(&app, &format!("/api/cuti/{cid}/dokumen"), Some(&kary), "Surat Dokter", "dokter.pdf", pdf).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["pemilik_tipe"], "CUTI");
+
+    // Kini persetujuan berhasil.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/cuti/{cid}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "Disetujui");
+
+    // Cuti Sakit 1 hari TANPA lampiran -> boleh disetujui (aturan > 1 hari).
+    let (s, c) = req(&app, Method::POST, "/api/cuti", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "Sakit", "tanggal_mulai": "2027-04-05",
+        "tanggal_selesai": "2027-04-05", "alasan": "Pusing sehari" }))).await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    let cid1 = c["id"].as_i64().unwrap();
+    let (s, v) = req(&app, Method::PUT, &format!("/api/cuti/{cid1}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "Disetujui");
+}
+
+#[tokio::test]
+async fn matriks_negatif() {
+    let app = test_app("matriks").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+
+    // Id path bukan bilangan -> 400 format tunggal (BUKAN teks Axum).
+    let (s, v) = req(&app, Method::GET, "/api/karyawan/abc", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("\"code\":\"VALIDATION_ERROR\""), "{v}");
+    assert_format_error(&v);
+    // Id 0 & negatif -> 400.
+    for uri in ["/api/karyawan/0", "/api/karyawan/-5"] {
+        let (s, v) = req(&app, Method::GET, uri, Some(&admin), None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{uri}: {v}");
+        assert_format_error(&v);
+    }
+    // Id sah tapi tidak ada -> 404 format sama, TANPA bocoran internal.
+    let (s, v) = req(&app, Method::GET, "/api/karyawan/999999", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+    let mentah = v.to_string();
+    for bocor in ["DbErr", "sqlx", "SELECT", "sqlite", "mysql"] {
+        assert!(!mentah.contains(bocor), "respons error tidak boleh memuat '{bocor}': {mentah}");
+    }
+
+    // Query GET tervalidasi.
+    let (s, v) = req(&app, Method::GET, "/api/karyawan?status=Ngawur", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::GET, "/api/absensi?tanggal=2026-13-40", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::GET, "/api/payroll?periode=2099-13", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = req(&app, Method::GET, "/api/cuti?status=Ngawur", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = req(&app, Method::GET, "/api/roster?dari=2027-02-01&sampai=2027-01-01", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    // Body JSON rusak -> 400 format tunggal.
+    let (s, v) = req_raw(&app, Method::POST, "/api/karyawan", Some(&admin), "{").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+
+    // Tanpa token -> 401 format tunggal.
+    let (s, v) = req(&app, Method::PUT, "/api/karyawan/1/status", None, Some(json!({ "status": "Nonaktif" }))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "{v}");
+    assert_format_error(&v);
+    assert_eq!(v["error"]["code"], "UNAUTHORIZED");
+
+    // DELETE dokumen dua kali: pertama 200, kedua 409 CONFLICT.
+    let (s, list) = req(&app, Method::GET, "/api/karyawan?search=Dewi", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let kid = list[0]["id"].as_i64().unwrap();
+    let pdf: &[u8] = b"%PDF-1.4\n% dokumen matriks\n%%EOF";
+    let (s, d) = unggah_dok(&app, &format!("/api/karyawan/{kid}/dokumen"), Some(&admin), "NPWP", "npwp.pdf", pdf).await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    let did = d["id"].as_i64().unwrap();
+    let (s, _) = req(&app, Method::DELETE, &format!("/api/dokumen/{did}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = req(&app, Method::DELETE, &format!("/api/dokumen/{did}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["code"], "CONFLICT");
     assert_format_error(&v);
 }

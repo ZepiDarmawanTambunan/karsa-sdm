@@ -8,7 +8,8 @@
 //!
 //! Kode yang dipakai: VALIDATION_ERROR (400), UNAUTHORIZED (401),
 //! FORBIDDEN (403), NOT_FOUND (404), METHOD_NOT_ALLOWED (405),
-//! CONFLICT (409), INTERNAL_ERROR (500).
+//! CONFLICT (409), PAYLOAD_TOO_LARGE (413),
+//! UNSUPPORTED_MEDIA_TYPE (415), INTERNAL_ERROR (500).
 //! Kesalahan database/internal TIDAK PERNAH dibocorkan mentah ke klien:
 //! detailnya dicatat di log server (stderr) dan klien hanya menerima
 //! pesan umum. 500 hanya untuk kesalahan server sungguhan.
@@ -28,6 +29,8 @@ pub enum AppError {
     Forbidden(String),
     NotFound(String),
     Conflict(String),
+    PayloadTooLarge(String),
+    UnsupportedMediaType(String),
     Db(sea_orm::DbErr),
     Internal(String),
 }
@@ -51,6 +54,8 @@ impl IntoResponse for AppError {
             Self::Forbidden(m) => (StatusCode::FORBIDDEN, "FORBIDDEN", m),
             Self::NotFound(m) => (StatusCode::NOT_FOUND, "NOT_FOUND", m),
             Self::Conflict(m) => (StatusCode::CONFLICT, "CONFLICT", m),
+            Self::PayloadTooLarge(m) => (StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", m),
+            Self::UnsupportedMediaType(m) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", m),
             Self::Db(e) => {
                 eprintln!("[karsa-api] kesalahan database: {e}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",

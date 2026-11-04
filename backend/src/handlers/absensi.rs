@@ -53,6 +53,10 @@ async fn resolusi_untuk(st: &AppState, karyawan_id: i32, tanggal: &str, tanggal_
 pub struct ListQuery { pub tanggal: Option<String>, pub karyawan_id: Option<i32> }
 
 pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<AbsensiResponse>>> {
+    // Query tervalidasi: tanggal bila diisi harus tanggal kalender
+    // sah YYYY-MM-DD (mis. 2026-13-40 → 400); karyawan_id positif.
+    if let Some(t) = &q.tanggal { if !t.is_empty() { crate::services::validasi::validasi_tanggal(t, "tanggal")?; } }
+    if let Some(kid) = q.karyawan_id { crate::services::validasi::validasi_id(kid, "karyawan_id")?; }
     let repo = AbsensiRepository::new(st.db.clone());
     let rows = repo.list(q.tanggal.as_deref(), q.karyawan_id).await?;
     let mut out = Vec::new();
@@ -61,6 +65,7 @@ pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<List
 }
 
 pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KaryawanIdInput>) -> AppResult<Json<AbsensiResponse>> {
+    crate::services::validasi::validasi_id(body.karyawan_id, "karyawan_id")?;
     let karyawan = KaryawanRepository::new(st.db.clone());
     let k = karyawan.find_by_id(body.karyawan_id).await?.ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
     // Karyawan Nonaktif tidak dapat check-in (riwayat lamanya tetap terbaca).
@@ -90,6 +95,11 @@ pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): 
 }
 
 pub async fn checkout(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KaryawanIdInput>) -> AppResult<Json<AbsensiResponse>> {
+    crate::services::validasi::validasi_id(body.karyawan_id, "karyawan_id")?;
+    // Karyawan harus ada → 404 (sebelumnya baris absensi yang tidak
+    // ketemu sudah 404 juga; kini pesannya eksplisit soal karyawan).
+    KaryawanRepository::new(st.db.clone()).find_by_id(body.karyawan_id).await?
+        .ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
     let repo = AbsensiRepository::new(st.db.clone());
     let now = Local::now();
     let tanggal = now.format("%Y-%m-%d").to_string();

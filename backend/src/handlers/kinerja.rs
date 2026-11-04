@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 pub struct ListQuery { pub periode: Option<String> }
 
 pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<ListQuery>) -> AppResult<Json<Vec<KinerjaResponse>>> {
+    // Filter periode pada daftar harus format YYYY-MM yang sah.
+    if let Some(p) = &q.periode { if !p.is_empty() { validasi::validasi_periode(p, "periode")?; } }
     let repo = KinerjaRepository::new(st.db.clone());
     let karyawan = KaryawanRepository::new(st.db.clone());
     let mut out = Vec::new();
@@ -34,6 +36,7 @@ pub async fn list(State(st): State<AppState>, _u: AuthUser, Query(q): Query<List
 }
 pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KinerjaInput>) -> AppResult<Json<KinerjaResponse>> {
     validasi::validasi_kinerja(&body)?;
+    validasi::validasi_id(body.karyawan_id, "karyawan_id")?;
     let karyawan = KaryawanRepository::new(st.db.clone());
     let m = karyawan.find_by_id(body.karyawan_id).await?.ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
     let repo = KinerjaRepository::new(st.db.clone());

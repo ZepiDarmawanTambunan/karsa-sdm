@@ -7,7 +7,7 @@ pub mod models;
 pub mod repositories;
 pub mod services;
 
-use axum::{routing::{get, post, put}, Router};
+use axum::{extract::DefaultBodyLimit, routing::{get, post, put}, Router};
 use sea_orm::DatabaseConnection;
 use tower_http::cors::{Any, CorsLayer};
 
@@ -15,6 +15,9 @@ use tower_http::cors::{Any, CorsLayer};
 pub struct AppState {
     pub db: DatabaseConnection,
     pub jwt_secret: String,
+    /// Folder penyimpanan berkas dokumen terunggah (migrasi 005):
+    /// dari env UPLOAD_DIR, bawaan "uploads" relatif ke proses.
+    pub upload_dir: String,
 }
 
 pub fn build_app(state: AppState) -> Router {
@@ -69,6 +72,21 @@ pub fn build_app(state: AppState) -> Router {
         .route("/kinerja", get(handlers::kinerja::list).post(handlers::kinerja::create))
         // Rute statis sebelum pola dinamis kinerja.
         .route("/kinerja/ringkasan-tim", get(handlers::kinerja::ringkasan_tim))
+        // Dokumen & upload (migrasi 005). Route upload dibatasi
+        // DefaultBodyLimit 6 MB (di atas batas berkas 5 MB) agar body
+        // raksasa ditolak lebih awal; penolakan limit bawaan Axum
+        // menghasilkan 413 — di jalur multipart ia dipetakan handler
+        // ke PAYLOAD_TOO_LARGE, tetapi penolakan pada tahap ekstraktor
+        // sebelum handler berjalan dapat tetap berupa respons bawaan.
+        .route("/karyawan/:id/dokumen", get(handlers::dokumen::list_karyawan)
+            .post(handlers::dokumen::upload_karyawan).layer(DefaultBodyLimit::max(6 * 1024 * 1024)))
+        .route("/kandidat/:id/dokumen", get(handlers::dokumen::list_kandidat)
+            .post(handlers::dokumen::upload_kandidat).layer(DefaultBodyLimit::max(6 * 1024 * 1024)))
+        .route("/cuti/:id/dokumen", get(handlers::dokumen::list_cuti)
+            .post(handlers::dokumen::upload_cuti).layer(DefaultBodyLimit::max(6 * 1024 * 1024)))
+        .route("/dokumen/:id/unduh", get(handlers::dokumen::unduh))
+        .route("/dokumen/:id", axum::routing::delete(handlers::dokumen::arsip))
+        .route("/dokumen/:id/pulihkan", put(handlers::dokumen::pulihkan))
         .route("/health", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }));
 
     Router::new().nest("/api", api).layer(cors).with_state(state)
@@ -80,10 +98,16 @@ pub fn build_app(state: AppState) -> Router {
 
 /// Bangun state + app dari DATABASE_URL: koneksi, migrasi berversi, seed.
 pub async fn init_app(database_url: &str, jwt_secret: String) -> Router {
+    // upload_dir dibaca SEBELUM await pertama agar pemanggil (termasuk
+    // test yang menyetel env per proses) mendapat nilai yang konsisten.
+    let upload_dir = std::env::var("UPLOAD_DIR").unwrap_or_else(|_| "uploads".to_string());
+    if let Err(e) = std::fs::create_dir_all(&upload_dir) {
+        eprintln!("[karsa-api] folder unggahan {upload_dir} gagal dibuat: {e}");
+    }
     let db = db::connect(database_url).await.expect("koneksi database gagal");
     services::seed::seed_if_empty(db.clone()).await.expect("seed gagal");
     // Seed jam kerja idempotent tersendiri: DB lama yang ter-upgrade
     // (sudah berisi user) tetap mendapat pola tetap + shift bawaan.
     services::seed::seed_jam_kerja(db.clone()).await.expect("seed jam kerja gagal");
-    build_app(AppState { db, jwt_secret })
+    build_app(AppState { db, jwt_secret, upload_dir })
 }

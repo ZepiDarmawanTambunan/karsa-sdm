@@ -3,6 +3,7 @@
 //! fungsi Repository di bawah ini.
 pub mod absensi;
 pub mod cuti;
+pub mod dokumen;
 pub mod dashboard;
 pub mod jam_kerja;
 pub mod karyawan;
@@ -15,6 +16,7 @@ pub mod user;
 
 pub use absensi::AbsensiRepository;
 pub use cuti::CutiRepository;
+pub use dokumen::DokumenRepository;
 pub use dashboard::DashboardRepository;
 pub use jam_kerja::JamKerjaRepository;
 pub use karyawan::KaryawanRepository;
