@@ -308,7 +308,7 @@ dibuat**, dan pembacaan riwayat memakai snapshot itu:
 |---|---|---|
 | Payroll | `nama_snapshot`, `divisi_snapshot`, `jabatan_snapshot` + semua komponen angka (sudah nilai salinan sejak awal) | slip & daftar payroll — **tidak dihitung ulang** dari gaji master |
 | Cuti | `nama_snapshot`, `divisi_snapshot` | daftar cuti & persetujuan dashboard |
-| Absensi | `nama_snapshot`, `divisi_snapshot` | rekap & linimasa absensi |
+| Absensi | `nama_snapshot`, `divisi_snapshot` (002) + `jadwal_nama_snapshot`, `jadwal_masuk_snapshot`, `jadwal_keluar_snapshot` (004, lihat §12) | rekap & linimasa absensi; status/lembur historis tidak dihitung ulang dari pola yang sudah berubah |
 | Kinerja | `nama_snapshot`, `divisi_snapshot`, `jabatan_snapshot` | daftar penilaian & ringkasan tim (pengelompokan per divisi snapshot) |
 | Kandidat | `posisi_snapshot` (judul lowongan saat melamar) | papan pipeline — judul lowongan boleh diganti tanpa mengubah riwayat lamaran |
 
@@ -332,3 +332,114 @@ terisi. Tes `snapshot_riwayat_tidak_berubah` membuktikan di kedua backend:
 payroll dibuat → divisi + gaji master diubah → slip tetap divisi & angka
 lama; cuti diajukan → karyawan pindah divisi → catatan tetap divisi saat
 pengajuan; judul lowongan diubah → riwayat kandidat tetap judul lama.
+
+## 11. Manajemen akun: hanya Admin HR yang membuat akun (register TIDAK ada)
+
+Keputusan user (2026-11-04): *"Register gak perlu deh — biar admin yang
+buat akun nya."* Maka:
+
+- **Tidak ada endpoint `POST /api/auth/register`, tidak ada halaman
+  `/register`, dan halaman login tidak menampilkan tautan daftar.**
+  Satu-satunya jalan membuat akun adalah manajemen akun oleh Admin HR.
+  Tes integrasi mengunci ini: `POST /api/auth/register` → 404.
+- **Migrasi 003** (`003_akun_aktif.sql`, kedua dialek): kolom
+  `users.aktif` (bawaan aktif; baris lama ter-backfill aktif). Akun
+  mengikuti prinsip yang sama seperti karyawan: yang berelasi
+  **dinonaktifkan, bukan dihapus** — tidak ada endpoint DELETE user.
+- **Endpoint** (`handlers/pengguna.rs`, semua khusus Admin HR — peran
+  lain 403; `handlers/auth.rs` untuk login & sandi sendiri):
+
+  | Method & path | Fungsi |
+  |---|---|
+  | `GET /api/pengguna` | daftar akun + nama karyawan tertaut + status aktif |
+  | `POST /api/pengguna` | buat akun: nama, email unik (409), sandi awal min. 8, peran (enum), `karyawan_id` opsional (tak ada → 404; sudah tertaut ke akun lain → 409) |
+  | `PUT /api/pengguna/:id` | ubah nama/email/peran/tautan (lepas tautan = `karyawan_id: null`) |
+  | `PUT /api/pengguna/:id/sandi` | reset sandi oleh Admin — **jalur pemulihan resmi** karena email pemulihan belum tersambung |
+  | `PUT /api/pengguna/:id/status` | aktif/nonaktifkan akun |
+  | `PUT /api/auth/sandi` | user login mengganti sandinya sendiri (sandi lama diverifikasi → 401 bila salah; baru min. 8 & harus beda → 400) |
+
+  `password_hash` tidak pernah keluar: semua respons memakai DTO
+  `PenggunaResponse` (`models.rs`) yang memang tidak punya field itu.
+  Semua input lewat validator terpusat (`validasi_akun`,
+  `validasi_sandi`, `validasi_peran` di `services/validasi.rs`).
+- **Token akun nonaktif langsung mati.** Ekstraktor `AuthUser`
+  (`src/auth.rs`) tidak lagi percaya klaim JWT semata: setiap request,
+  user dibaca ulang dari database lewat `UserRepository` — tidak
+  ditemukan atau `aktif = false` → 401. Identitas (nama/peran) juga
+  dibaca segar dari DB, jadi perubahan peran langsung berlaku.
+- **Login akun nonaktif** menjawab 401 berpesan "…dinonaktifkan…",
+  tetapi pesan khusus itu hanya muncul **setelah** password terbukti
+  benar; email tak terdaftar vs sandi salah tetap satu pesan generik
+  "email atau password salah" (tidak membocorkan keberadaan akun).
+- **Pengaman anti-lockout** (di handler pengguna): Admin tidak bisa
+  menonaktifkan akunnya sendiri (400), dan Admin HR **aktif terakhir**
+  tidak bisa dinonaktifkan maupun diturunkan perannya (400) — dihitung
+  lewat `UserRepository::count_admin_aktif`.
+- **Frontend:** halaman `/pengguna` — kartu "Kata Sandi Saya" untuk
+  semua peran yang login; daftar & form akun hanya dirender untuk Admin
+  HR dan menu sidebar-nya pun hanya muncul untuk peran itu
+  (`AppShell.tsx`). Backend tetap penegak sebenarnya.
+
+## 12. Jam kerja: pola TETAP (fixed) & SHIFT + roster (migrasi 004)
+
+Perintah user: *"Khusus fitur absen pastikan bisa menerapkan fixed
+working hours dan shift working hours."*
+
+**Model data** (`004_jam_kerja.sql`, kedua dialek):
+
+- `jam_kerja`: `nama` (unik), `tipe` (`TETAP`/`SHIFT`), `jam_masuk` &
+  `jam_keluar` (teks `HH:MM`), `lintas_hari` (shift malam menyeberang
+  tengah malam), `toleransi_menit`, `hari_kerja` (daftar hari `1..7`,
+  hanya bermakna untuk TETAP), `aktif`. Pola yang sudah berelasi ke
+  roster/riwayat **tidak dihapus — dinonaktifkan** (prinsip user).
+- `roster`: `karyawan_id`, `tanggal`, `jam_kerja_id`; **unik
+  (karyawan, tanggal)**. Roster adalah jadwal ke depan, jadi boleh
+  diubah/dihapus; memasang ulang pasangan yang sama = **upsert**
+  (shift-nya diganti) — terdokumentasi di `repositories/roster.rs`.
+- `absensi` bertambah kolom snapshot jadwal (lihat §10) + `keterangan`.
+  Backfill migrasi: baris lama dianggap pola tetap 08:00–17:00.
+
+**Resolusi jadwal** (`services/jadwal.rs` — fungsi murni dari
+(karyawan, tanggal, jam), teruji unit tanpa jam dinding):
+
+1. Ada roster untuk karyawan+tanggal → pakai shift itu (mengalahkan
+   pola tetap). Roster yang sudah terpasang tetap dihormati walau
+   polanya kemudian dinonaktifkan; pola nonaktif hanya ditolak untuk
+   pemasangan roster **baru**.
+2. Selain itu → pola `TETAP` yang aktif. Bila hari itu **bukan** hari
+   kerja pola tetap: check-in tetap dicatat, ditandai
+   `di_luar_hari_kerja` dan berketerangan "Di luar hari kerja
+   (pola tetap)" (perlakuan paling sederhana & konsisten: kehadiran
+   nyata tidak ditolak, tapi terlihat jelas di rekap).
+3. Bila DB belum punya pola sama sekali → bawaan terbangun
+   Senin–Jumat 08:00–17:00 toleransi 0 (jaring pengaman).
+
+**Terlambat & lembur:** terlambat bila jam check-in > jam masuk jadwal
++ toleransi — **tidak ada lagi hardcode 08:00**. Lembur saat check-out =
+menit setelah jam keluar jadwal (jam desimal, mengikuti `lembur_jam`),
+dihitung dari **snapshot jadwal baris itu sendiri**; untuk shift lintas
+hari, check-out keesokan paginya menutup baris kemarin (dicari dari
+absensi terbuka tanggal hari ini **atau kemarin** yang jadwalnya lintas
+hari). Seed pola tetap = Senin–Jumat 08:00–17:00 toleransi 0, jadi
+perilaku lama (telat lewat 08:00) tidak berubah untuk data lama.
+
+**Seed** (`services/seed.rs::seed_jam_kerja`, idempotent dan dipanggil
+terpisah dari seed utama agar DB lama yang ter-upgrade pun mendapat
+pola): pola tetap bawaan + Shift Pagi 07:00–15:00, Siang 15:00–23:00,
+Malam 23:00–07:00 (lintas hari) + roster contoh hari ini & besok untuk
+tiga karyawan seed. Absensi historis seed ditulis dengan snapshot
+jadwal pola tetap.
+
+**Endpoint** (`handlers/jam_kerja.rs`): `GET /api/jam-kerja` (semua
+peran login), `POST /api/jam-kerja`, `PUT /api/jam-kerja/:id`,
+`PUT /api/jam-kerja/:id/status`, `GET /api/roster`, `POST /api/roster`,
+`DELETE /api/roster/:id` — semua penulisan khusus Admin HR & Manajer
+(Karyawan 403). Validasi terpusat: format `HH:MM` ketat, jam masuk ≠
+keluar (400), toleransi 0–120, nama pola duplikat 409, roster ke
+karyawan/pola tak ada 404, roster memakai pola non-SHIFT 400.
+
+**Frontend:** section "Jam Kerja — Tetap & Shift" di halaman Absensi —
+tabel pola (ubah/tambah/nonaktifkan), form pasang roster + daftar
+roster + hapus jadwal, dan kolom **Jadwal (snapshot)** & **Keterangan**
+baru di Rekap Absensi. Pengelolaan hanya dirender untuk Admin HR &
+Manajer; daftar pola/roster tetap dinamis dari API untuk semua peran.

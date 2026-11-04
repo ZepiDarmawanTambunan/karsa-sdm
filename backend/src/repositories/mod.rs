@@ -4,17 +4,21 @@
 pub mod absensi;
 pub mod cuti;
 pub mod dashboard;
+pub mod jam_kerja;
 pub mod karyawan;
 pub mod kinerja;
 pub mod onboarding;
 pub mod payroll;
 pub mod rekrutmen;
+pub mod roster;
 pub mod user;
 
 pub use absensi::AbsensiRepository;
 pub use cuti::CutiRepository;
 pub use dashboard::DashboardRepository;
+pub use jam_kerja::JamKerjaRepository;
 pub use karyawan::KaryawanRepository;
+pub use roster::RosterRepository;
 pub use kinerja::KinerjaRepository;
 pub use onboarding::OnboardingRepository;
 pub use payroll::PayrollRepository;

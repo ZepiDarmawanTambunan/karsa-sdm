@@ -667,3 +667,155 @@ async fn akun_hanya_dibuat_admin_dan_nonaktif_memutus_token() {
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     let _ = token(&app, "siti.akun@karsa.id", "ganti12345").await;
 }
+
+#[tokio::test]
+async fn jam_kerja_fixed_shift_roster_dan_snapshot() {
+    let app = test_app("jamkerja").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let manajer = token(&app, "manajer@karsa.id", "manajer123").await;
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+
+    // Pola seed: 1 TETAP bawaan + 3 shift contoh.
+    let (s, pola) = req(&app, Method::GET, "/api/jam-kerja", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{pola}");
+    let nama_pola: Vec<&str> = pola.as_array().unwrap().iter().map(|p| p["nama"].as_str().unwrap()).collect();
+    for wajib in ["Tetap (Senin-Jumat)", "Shift Pagi", "Shift Siang", "Shift Malam"] {
+        assert!(nama_pola.contains(&wajib), "pola seed {wajib} harus ada: {nama_pola:?}");
+    }
+    let tetap = pola.as_array().unwrap().iter().find(|p| p["tipe"] == "TETAP").unwrap();
+    let tetap_id = tetap["id"].as_i64().unwrap();
+    assert_eq!(tetap["jam_masuk"], "08:00");
+    assert_eq!(tetap["jam_keluar"], "17:00");
+    assert_eq!(tetap["hari_kerja"], "1,2,3,4,5");
+    let malam_id = pola.as_array().unwrap().iter().find(|p| p["nama"] == "Shift Malam").unwrap()["id"].as_i64().unwrap();
+
+    // Peran Karyawan tidak boleh menulis pola/roster -> 403. Manajer boleh.
+    let (s, v) = req(&app, Method::POST, "/api/jam-kerja", Some(&kary), Some(json!({
+        "nama": "Shift Penyusup", "tipe": "SHIFT", "jam_masuk": "09:00", "jam_keluar": "18:00" }))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    assert_format_error(&v);
+
+    // Validasi pola: nama duplikat 409, jam sama 400, format jam buruk 400, tipe ngawur 400.
+    let (s, v) = req(&app, Method::POST, "/api/jam-kerja", Some(&admin), Some(json!({
+        "nama": "Shift Pagi", "tipe": "SHIFT", "jam_masuk": "07:00", "jam_keluar": "15:00" }))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["code"], "CONFLICT");
+    let (s, v) = req(&app, Method::POST, "/api/jam-kerja", Some(&admin), Some(json!({
+        "nama": "Shift Diam", "tipe": "SHIFT", "jam_masuk": "09:00", "jam_keluar": "09:00" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = req(&app, Method::POST, "/api/jam-kerja", Some(&admin), Some(json!({
+        "nama": "Shift Rusak", "tipe": "SHIFT", "jam_masuk": "25:99", "jam_keluar": "18:00" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = req(&app, Method::POST, "/api/jam-kerja", Some(&admin), Some(json!({
+        "nama": "Shift Bebas", "tipe": "BEBAS", "jam_masuk": "09:00", "jam_keluar": "18:00" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    // Manajer membuat Shift Senja (17:00-23:00, toleransi 5).
+    let (s, v) = req(&app, Method::POST, "/api/jam-kerja", Some(&manajer), Some(json!({
+        "nama": "Shift Senja", "tipe": "SHIFT", "jam_masuk": "17:00", "jam_keluar": "23:00",
+        "lintas_hari": false, "toleransi_menit": 5 }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let senja_id = v["id"].as_i64().unwrap();
+
+    // Karyawan uji jadwal.
+    let (s, v) = req(&app, Method::POST, "/api/karyawan", Some(&admin), Some(json!({
+        "nama": "Jadwal Orang", "email": "jadwal.orang@karsa.id", "telepon": "0812",
+        "divisi": "Produksi", "jabatan": "Operator", "status": "Aktif",
+        "tanggal_masuk": "2024-01-10", "gaji_pokok": 6000000 }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let kid = v["id"].as_i64().unwrap();
+
+    // Roster: karyawan tak ada -> 404; pola tak ada -> 404; pola TETAP -> 400.
+    let (s, v) = req(&app, Method::POST, "/api/roster", Some(&admin), Some(json!({
+        "karyawan_id": 999999, "tanggal": today, "jam_kerja_id": malam_id }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::POST, "/api/roster", Some(&admin), Some(json!({
+        "karyawan_id": kid, "tanggal": today, "jam_kerja_id": 999999 }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    let (s, v) = req(&app, Method::POST, "/api/roster", Some(&admin), Some(json!({
+        "karyawan_id": kid, "tanggal": today, "jam_kerja_id": tetap_id }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    // Pasang roster Shift Malam untuk hari ini -> 200.
+    let (s, v) = req(&app, Method::POST, "/api/roster", Some(&admin), Some(json!({
+        "karyawan_id": kid, "tanggal": today, "jam_kerja_id": malam_id }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["jam_kerja_nama"], "Shift Malam");
+    // Upsert: pasangan yang sama diganti ke Shift Senja, tetap SATU baris.
+    let (s, v) = req(&app, Method::POST, "/api/roster", Some(&admin), Some(json!({
+        "karyawan_id": kid, "tanggal": today, "jam_kerja_id": senja_id }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["jam_kerja_nama"], "Shift Senja");
+    let roster_id = v["id"].as_i64().unwrap();
+    let (s, rows) = req(&app, Method::GET, &format!("/api/roster?karyawan_id={kid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let baris_hari_ini: Vec<_> = rows.as_array().unwrap().iter().filter(|r| r["tanggal"] == today).collect();
+    assert_eq!(baris_hari_ini.len(), 1, "satu karyawan satu jadwal per tanggal");
+    // Kembalikan ke Shift Malam untuk uji check-in.
+    let (s, _) = req(&app, Method::POST, "/api/roster", Some(&admin), Some(json!({
+        "karyawan_id": kid, "tanggal": today, "jam_kerja_id": malam_id }))).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Roster contoh seed terlihat: ada roster hari ini untuk karyawan seed.
+    let (s, rows) = req(&app, Method::GET, &format!("/api/roster?dari={today}&sampai={today}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    assert!(rows.as_array().unwrap().len() >= 3, "roster contoh seed harus ada: {rows}");
+
+    // Check-in: roster Shift Malam MENGALAHKAN pola tetap -> snapshot-nya Malam.
+    let (s, ci) = req(&app, Method::POST, "/api/absensi/checkin", Some(&admin), Some(json!({ "karyawan_id": kid }))).await;
+    assert_eq!(s, StatusCode::OK, "{ci}");
+    assert_eq!(ci["jadwal_nama"], "Shift Malam");
+    assert_eq!(ci["jadwal_masuk"], "23:00");
+    assert_eq!(ci["jadwal_keluar"], "07:00");
+
+    // Pola TETAP diubah jam masuknya -> snapshot riwayat TIDAK berubah.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/jam-kerja/{tetap_id}"), Some(&admin), Some(json!({
+        "nama": "Tetap (Senin-Jumat)", "tipe": "TETAP", "jam_masuk": "09:30", "jam_keluar": "17:00",
+        "lintas_hari": false, "toleransi_menit": 0, "hari_kerja": "1,2,3,4,5" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let row = rows.as_array().unwrap().iter().find(|r| r["tanggal"] == today).unwrap();
+    assert_eq!(row["jadwal_nama"], "Shift Malam");
+    assert_eq!(row["jadwal_masuk"], "23:00");
+
+    // Karyawan kedua TANPA roster mengikuti pola TETAP yang baru (snapshot 09:30).
+    let (s, v) = req(&app, Method::POST, "/api/karyawan", Some(&admin), Some(json!({
+        "nama": "Tetap Orang", "email": "tetap.orang@karsa.id", "telepon": "0812",
+        "divisi": "Keuangan", "jabatan": "Staff", "status": "Aktif",
+        "tanggal_masuk": "2024-03-01", "gaji_pokok": 7000000 }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let kid2 = v["id"].as_i64().unwrap();
+    let (s, ci) = req(&app, Method::POST, "/api/absensi/checkin", Some(&admin), Some(json!({ "karyawan_id": kid2 }))).await;
+    assert_eq!(s, StatusCode::OK, "{ci}");
+    assert_eq!(ci["jadwal_nama"], "Tetap (Senin-Jumat)");
+    assert_eq!(ci["jadwal_masuk"], "09:30");
+
+    // Pola tetap dikembalikan ke 08:00 -> snapshot kid2 TETAP 09:30 (riwayat tak berubah).
+    let (s, _) = req(&app, Method::PUT, &format!("/api/jam-kerja/{tetap_id}"), Some(&admin), Some(json!({
+        "nama": "Tetap (Senin-Jumat)", "tipe": "TETAP", "jam_masuk": "08:00", "jam_keluar": "17:00",
+        "lintas_hari": false, "toleransi_menit": 0, "hari_kerja": "1,2,3,4,5" }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid2}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let row = rows.as_array().unwrap().iter().find(|r| r["tanggal"] == today).unwrap();
+    assert_eq!(row["jadwal_masuk"], "09:30", "snapshot riwayat tidak boleh ikut berubah");
+
+    // Shift dinonaktifkan -> tidak bisa dipasang ke roster baru (400).
+    let (s, v) = req(&app, Method::PUT, &format!("/api/jam-kerja/{senja_id}/status"), Some(&admin), Some(json!({ "aktif": false }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["aktif"], false);
+    let (s, v) = req(&app, Method::POST, "/api/roster", Some(&admin), Some(json!({
+        "karyawan_id": kid2, "tanggal": today, "jam_kerja_id": senja_id }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+
+    // Roster boleh dihapus (jadwal ke depan); menghapus lagi -> 404.
+    let (s, v) = req(&app, Method::DELETE, &format!("/api/roster/{roster_id}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = req(&app, Method::DELETE, &format!("/api/roster/{roster_id}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+}

@@ -15,6 +15,14 @@ pub struct Model {
     // Snapshot nama/divisi karyawan saat catatan dibuat (migrasi 002).
     pub nama_snapshot: Option<String>,
     pub divisi_snapshot: Option<String>,
+    // Snapshot jadwal yang berlaku saat check-in (migrasi 004): nama
+    // pola/shift + jam masuk/keluar jadwalnya. Perubahan pola/shift
+    // sesudahnya tidak mengubah riwayat ini.
+    pub jadwal_nama_snapshot: Option<String>,
+    pub jadwal_masuk_snapshot: Option<String>,
+    pub jadwal_keluar_snapshot: Option<String>,
+    // Keterangan konteks, mis. "Di luar hari kerja (pola tetap)".
+    pub keterangan: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

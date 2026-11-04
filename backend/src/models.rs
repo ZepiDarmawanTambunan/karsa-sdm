@@ -49,8 +49,27 @@ pub type KaryawanResponse = crate::entities::karyawan::Model;
 pub struct AbsensiResponse {
     pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub tanggal: String,
     pub jam_masuk: Option<String>, pub jam_keluar: Option<String>, pub status: String, pub lembur_jam: f64,
+    // Snapshot jadwal yang berlaku saat check-in (migrasi 004).
+    pub jadwal_nama: Option<String>, pub jadwal_masuk: Option<String>, pub jadwal_keluar: Option<String>,
+    pub keterangan: Option<String>,
 }
 
+// ---------- Jam Kerja & Roster (fixed + shift, migrasi 004) ----------
+pub type JamKerjaResponse = crate::entities::jam_kerja::Model;
+#[derive(Deserialize)]
+pub struct JamKerjaInput {
+    pub nama: String, pub tipe: String, pub jam_masuk: String, pub jam_keluar: String,
+    pub lintas_hari: Option<bool>, pub toleransi_menit: Option<i32>, pub hari_kerja: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct AktifInput { pub aktif: bool }
+#[derive(Serialize)]
+pub struct RosterResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub tanggal: String,
+    pub jam_kerja_id: i32, pub jam_kerja_nama: String,
+}
+#[derive(Deserialize)]
+pub struct RosterInput { pub karyawan_id: i32, pub tanggal: String, pub jam_kerja_id: i32 }
 #[derive(Deserialize)]
 pub struct KaryawanIdInput { pub karyawan_id: i32 }
 #[derive(Serialize)]

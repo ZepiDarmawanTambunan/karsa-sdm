@@ -15,10 +15,11 @@
 //!   tahap kandidat, status lowongan);
 //! - periode payroll format YYYY-MM (bulan 01..=12).
 use crate::error::{AppError, AppResult};
-use crate::models::{CutiInput, KandidatInput, KaryawanInput, KinerjaInput, LowonganInput};
+use crate::models::{CutiInput, JamKerjaInput, KandidatInput, KaryawanInput, KinerjaInput, LowonganInput, RosterInput};
 use chrono::NaiveDate;
 
 pub const PERAN: [&str; 3] = ["Admin HR", "Manajer", "Karyawan"];
+pub const TIPE_JAM_KERJA: [&str; 2] = ["TETAP", "SHIFT"];
 pub const STATUS_KARYAWAN: [&str; 3] = ["Aktif", "Cuti", "Nonaktif"];
 pub const STATUS_CUTI: [&str; 3] = ["Menunggu", "Disetujui", "Ditolak"];
 pub const STATUS_PAYROLL: [&str; 2] = ["Proses", "Terbayar"];
@@ -146,6 +147,81 @@ pub fn validasi_kandidat(i: &KandidatInput) -> AppResult<()> {
 }
 
 pub fn validasi_tahap(s: &str) -> AppResult<()> { validasi_enum(s, "tahap", &TAHAP_KANDIDAT) }
+
+/// Jam "HH:MM" yang sah: tepat 5 karakter, jam 00-23, menit 00-59.
+pub fn validasi_jam(v: &str, field: &str) -> AppResult<()> {
+    wajib(v, field)?;
+    let v = v.trim();
+    let b = v.as_bytes();
+    let ok = v.len() == 5 && b[2] == b':'
+        && b[..2].iter().all(|c| c.is_ascii_digit())
+        && b[3..].iter().all(|c| c.is_ascii_digit())
+        && v[..2].parse::<u32>().unwrap_or(99) <= 23
+        && v[3..].parse::<u32>().unwrap_or(99) <= 59;
+    if !ok { return Err(AppError::bad(format!("{field} harus jam valid berformat HH:MM (00:00-23:59)"))); }
+    Ok(())
+}
+
+/// Pola jam kerja (TETAP/SHIFT): nama wajib; tipe enum; jam masuk dan
+/// jam keluar valid & tidak boleh sama; toleransi 0..=120 menit;
+/// hari_kerja (khusus TETAP) = daftar angka ISO weekday 1..=7 yang
+/// dipisah koma, mis. "1,2,3,4,5" (Senin-Jumat).
+pub fn validasi_jam_kerja(i: &JamKerjaInput) -> AppResult<()> {
+    wajib_maks(&i.nama, "nama", 100)?;
+    validasi_enum(&i.tipe, "tipe", &TIPE_JAM_KERJA)?;
+    validasi_jam(&i.jam_masuk, "jam_masuk")?;
+    validasi_jam(&i.jam_keluar, "jam_keluar")?;
+    if i.jam_masuk.trim() == i.jam_keluar.trim() {
+        return Err(AppError::bad("jam_masuk dan jam_keluar tidak boleh sama"));
+    }
+    if let Some(t) = i.toleransi_menit {
+        if !(0..=120).contains(&t) {
+            return Err(AppError::bad("toleransi_menit harus dalam rentang 0-120 menit"));
+        }
+    }
+    if i.tipe == "TETAP" {
+        if let Some(hk) = &i.hari_kerja {
+            if !hk.trim().is_empty() { validasi_hari_kerja(hk)?; }
+        }
+    }
+    Ok(())
+}
+
+pub fn validasi_hari_kerja(v: &str) -> AppResult<()> {
+    let mut jumlah = 0;
+    for bagian in v.split(',') {
+        let d: u32 = bagian.trim().parse()
+            .map_err(|_| AppError::bad("hari_kerja harus daftar angka 1-7 (Senin=1 .. Minggu=7) dipisah koma"))?;
+        if !(1..=7).contains(&d) {
+            return Err(AppError::bad("hari_kerja harus angka 1-7 (Senin=1 .. Minggu=7)"));
+        }
+        jumlah += 1;
+    }
+    if jumlah == 0 { return Err(AppError::bad("hari_kerja tidak boleh kosong untuk pola TETAP")); }
+    Ok(())
+}
+
+/// Roster: tanggal valid; keberadaan karyawan & pola dicek pemanggil
+/// lewat Repository (→ 404), keaktifan & tipe pola juga di pemanggil.
+pub fn validasi_roster(i: &RosterInput) -> AppResult<()> {
+    validasi_tanggal(&i.tanggal, "tanggal")?;
+    Ok(())
+}
+
+/// Pesan konflik baku untuk email yang sudah terdaftar (→ 409 CONFLICT).
+pub fn error_email_duplikat() -> AppError {
+    AppError::conflict("email sudah terdaftar untuk karyawan lain; gunakan email yang berbeda")
+}
+
+/// Pesan konflik untuk email AKUN login yang sudah dipakai (→ 409).
+pub fn error_email_akun_duplikat() -> AppError {
+    AppError::conflict("email sudah terdaftar untuk akun lain; gunakan email yang berbeda")
+}
+
+/// Pesan konflik untuk tautan karyawan yang sudah dipakai akun lain (→ 409).
+pub fn error_tautan_karyawan_duplikat() -> AppError {
+    AppError::conflict("karyawan tersebut sudah tertaut ke akun lain; satu karyawan maksimal tertaut ke satu akun")
+}
 
 pub fn validasi_peran(s: &str) -> AppResult<()> { validasi_enum(s, "peran", &PERAN) }
 

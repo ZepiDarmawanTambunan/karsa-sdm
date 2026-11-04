@@ -34,15 +34,22 @@ Akun seed (dibuat otomatis saat `users` kosong): `admin@karsa.id/admin123` (Admi
 ## Migrasi
 
 Berkas `.sql` berversi per dialek di `migrations/mysql/` &
-`migrations/sqlite/`: `001_init.sql` (skema awal) dan `002_snapshot.sql`
+`migrations/sqlite/`: `001_init.sql` (skema awal), `002_snapshot.sql`
 (kolom snapshot teks untuk riwayat payroll/cuti/absensi/kinerja/kandidat
-+ backfill baris lama dari master). Runner di `src/db.rs` memilih folder
++ backfill baris lama dari master), `003_akun_aktif.sql` (kolom
+`users.aktif`, bawaan aktif), dan `004_jam_kerja.sql` (tabel `jam_kerja`
+& `roster` + kolom snapshot jadwal & keterangan di absensi + backfill
+baris lama ke pola tetap 08:00–17:00). Runner di `src/db.rs` memilih folder
 dari skema `DATABASE_URL`, menjalankan per pernyataan, dan mencatat ke
 tabel `schema_migrations`. Tidak ada sinkronisasi skema otomatis dari entity.
 
 Catatan API: tidak ada DELETE karyawan — `DELETE /karyawan/:id` menjawab
 405; gunakan `PUT /karyawan/:id/status` (Admin HR) untuk
 mengaktifkan/menonaktifkan. Divisi dinamis: `GET /karyawan/divisi`.
+**Tidak ada register publik** — akun hanya dibuat Admin HR lewat
+`/api/pengguna` (+ `PUT /api/pengguna/:id`, `.../sandi`, `.../status`);
+user login bisa ganti sandi sendiri di `PUT /api/auth/sandi`. Jam kerja:
+`/api/jam-kerja` & `/api/roster` (tulis: Admin HR & Manajer).
 
 ## Test
 

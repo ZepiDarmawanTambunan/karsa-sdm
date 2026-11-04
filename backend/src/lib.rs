@@ -49,6 +49,12 @@ pub fn build_app(state: AppState) -> Router {
         .route("/absensi/checkin", post(handlers::absensi::checkin))
         .route("/absensi/checkout", post(handlers::absensi::checkout))
         .route("/absensi/rekap", get(handlers::absensi::rekap))
+        // Jam kerja (fixed + shift) & roster — migrasi 004.
+        .route("/jam-kerja", get(handlers::jam_kerja::list_pola).post(handlers::jam_kerja::create_pola))
+        .route("/jam-kerja/:id", put(handlers::jam_kerja::update_pola))
+        .route("/jam-kerja/:id/status", put(handlers::jam_kerja::update_status_pola))
+        .route("/roster", get(handlers::jam_kerja::list_roster).post(handlers::jam_kerja::create_roster))
+        .route("/roster/:id", axum::routing::delete(handlers::jam_kerja::delete_roster))
         .route("/cuti", get(handlers::cuti::list).post(handlers::cuti::create))
         // PENTING: /cuti/export didaftarkan SEBELUM /cuti/:id agar tidak bentrok.
         .route("/cuti/export", get(handlers::cuti::export))
@@ -76,5 +82,8 @@ pub fn build_app(state: AppState) -> Router {
 pub async fn init_app(database_url: &str, jwt_secret: String) -> Router {
     let db = db::connect(database_url).await.expect("koneksi database gagal");
     services::seed::seed_if_empty(db.clone()).await.expect("seed gagal");
+    // Seed jam kerja idempotent tersendiri: DB lama yang ter-upgrade
+    // (sudah berisi user) tetap mendapat pola tetap + shift bawaan.
+    services::seed::seed_jam_kerja(db.clone()).await.expect("seed jam kerja gagal");
     build_app(AppState { db, jwt_secret })
 }

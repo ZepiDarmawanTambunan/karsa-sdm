@@ -113,10 +113,65 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
 - **Snapshot riwayat (migrasi 002):** payroll, cuti, absensi, kinerja,
   dan kandidat menyimpan salinan teks nama/divisi/jabatan/judul lowongan
   saat catatan dibuat — riwayat tidak berubah walau data master berubah.
+- **Akun hanya dibuat Admin HR — register publik TIDAK ada (keputusan
+  user 2026-11-04: "Biar admin yang buat akun nya").** Tidak ada endpoint
+  maupun halaman pendaftaran mandiri; halaman login tidak menampilkan
+  tautan daftar. Manajemen akun di halaman **Pengguna** (menu hanya
+  tampil untuk Admin HR; backend penegak sebenarnya): buat akun
+  (nama/email/sandi awal min. 8/peran/tautan karyawan opsional — satu
+  karyawan maks. satu akun), ubah akun, reset sandi oleh Admin (jalur
+  pemulihan resmi karena email belum tersambung), dan **nonaktifkan**
+  (akun tidak pernah dihapus). Migrasi **003** menambah kolom
+  `users.aktif`. Akun nonaktif: login ditolak 401 berpesan jelas, dan
+  token yang sudah beredar **langsung mati** karena setiap request
+  memeriksa status user di database. Pengaman anti-lockout: Admin tidak
+  bisa menonaktifkan dirinya sendiri, dan Admin HR aktif terakhir tidak
+  bisa dinonaktifkan/diturunkan perannya. User yang login juga bisa
+  mengganti sandinya sendiri (`PUT /auth/sandi`, verifikasi sandi lama).
+- **Absensi mendukung jam kerja TETAP (fixed) dan SHIFT (migrasi 004).**
+  Tabel `jam_kerja` (nama unik, tipe `TETAP`/`SHIFT`, jam masuk/keluar
+  `HH:MM`, `lintas_hari` untuk shift malam, toleransi terlambat,
+  `hari_kerja` untuk tipe TETAP, kolom `aktif` — pola berelasi
+  dinonaktifkan, bukan dihapus) dan tabel `roster` (karyawan + tanggal +
+  shift; pasangan yang sama dipasang ulang = shift diganti/upsert).
+  Resolusi saat check-in: **roster mengalahkan pola tetap**; tanpa roster
+  dipakai pola TETAP aktif (seed: Senin–Jumat 08:00–17:00, toleransi 0 —
+  perilaku lama persis). Status **Terlambat tidak lagi hardcode 08:00**:
+  terlambat bila check-in melewati jam masuk jadwal + toleransi. Di luar
+  hari kerja pola tetap, check-in tetap dicatat dan diberi keterangan
+  "Di luar hari kerja (pola tetap)". Check-out menghitung lembur dari jam
+  keluar jadwal, termasuk shift lintas tengah malam (menutup baris
+  kemarin). Setiap baris absensi menyimpan **snapshot jadwal** (nama pola
+  + jam masuk/keluar) — perubahan pola tidak mengubah riwayat. Seed
+  menambah 3 shift contoh (Pagi 07:00–15:00, Siang 15:00–23:00, Malam
+  23:00–07:00 lintas hari) + roster contoh. Pengelolaan di section
+  "Jam Kerja — Tetap & Shift" pada halaman Absensi (Admin HR & Manajer).
 
-## Verifikasi (2026-11-03, VM agent, oleh koordinator)
+## Verifikasi (VM agent, oleh koordinator)
 
-- **Ronde nonaktif + dinamis + validator + snapshot (sore):**
+- **Ronde manajemen akun + jam kerja fixed/shift (2026-11-04):**
+  `cargo test` **11/11 tes integrasi + 7/7 unit hijau di MySQL 8.0.44
+  DAN di SQLite** (suite sama; tes baru: akun hanya dibuat Admin HR —
+  `POST /api/auth/register` → 404; nonaktif memutus token & login;
+  anti-lockout; reset sandi; ganti sandi sendiri; resolusi roster
+  mengalahkan pola tetap; snapshot jadwal kebal perubahan pola; validasi
+  CRUD shift & roster). Migrasi **003 + 004 teruji dari DB kosong
+  (001→004) di kedua dialek** lewat suite, dan sebagai **upgrade di
+  `karsa_db` berpenduduk**: users lama ter-backfill `aktif=1` (3/3),
+  absensi lama 105/105 ter-backfill snapshot pola tetap 08:00–17:00,
+  pola + shift + roster contoh terseed. E2E curl di MySQL **18/18 PASS**
+  (register 404; admin buat akun Manajer → login; nonaktif → login 401
+  "dinonaktifkan" + token lama 401; aktif lagi → pulih; check-in pola
+  tetap & roster Shift Malam tercatat dengan snapshot masing-masing;
+  ubah pola tidak mengubah snapshot lama; roster upsert mengganti
+  shift). Uji browser lokal **17/17 PASS, 0 error konsol aplikasi**
+  (login tanpa tautan register; menu Pengguna khusus Admin HR; buat akun
+  dari UI; nonaktifkan akun demo → sesi baru login ditolak berpesan
+  dinonaktifkan; section Jam Kerja tampil; toleransi 15 → check-in
+  10 menit lewat tercatat **Hadir**, toleransi diturunkan ke 5 →
+  check-in tercatat **Terlambat**). Frontend `npm run build` lolos
+  (route `/pengguna` ter-build; tidak ada route `/register`).
+- **Ronde nonaktif + dinamis + validator + snapshot (2026-11-03 sore):**
   `cargo test` **9/9 tes integrasi + 2/2 unit hijau di MySQL 8.0.44 DAN
   di SQLite** (suite sama, termasuk tes baru nonaktif/divisi dinamis,
   validator/format error, dan snapshot). Migrasi **002_snapshot teruji
@@ -148,6 +203,7 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
 - Google Fonts (Fraunces) gagal dimuat dari Chromium uji lokal karena egress
   sandbox VM; di jaringan normal termuat, dan fallback serif tetap terbaca.
 - Repo GitHub privat sudah ter-push untuk rilis sebelumnya; perubahan
-  ronde nonaktif/dinamis/validator/snapshot ini baru **commit lokal**,
-  belum di-push (menunggu perintah user). Belum ada: deploy publik, lupa
-  password via email, dan ekspor selain CSV cuti.
+  ronde nonaktif/dinamis/validator/snapshot dan ronde manajemen
+  akun/jam kerja baru **commit lokal**, belum di-push (menunggu perintah
+  user). Belum ada: deploy publik, lupa password via email (jalur
+  pemulihan = reset sandi oleh Admin HR), dan ekspor selain CSV cuti.

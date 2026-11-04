@@ -61,6 +61,7 @@ export const api = {
     request<T>(p, { method: "POST", body: body ? JSON.stringify(body) : undefined }),
   put: <T>(p: string, body?: unknown) =>
     request<T>(p, { method: "PUT", body: body ? JSON.stringify(body) : undefined }),
+  requestDelete: <T>(p: string) => request<T>(p, { method: "DELETE" }),
 };
 
 /** Unduh file dengan header Authorization (untuk ekspor CSV). */
@@ -108,10 +109,20 @@ export interface Karyawan {
 export interface Absensi {
   id: number; karyawan_id: number; karyawan_nama: string; divisi: string; tanggal: string;
   jam_masuk: string; jam_keluar: string; status: string; lembur_jam: number;
+  jadwal_nama?: string | null; jadwal_masuk?: string | null; jadwal_keluar?: string | null;
+  keterangan?: string | null;
 }
 export interface Pengguna {
   id: number; nama: string; email: string; peran: string;
   karyawan_id: number | null; karyawan_nama: string | null; aktif: boolean;
+}
+export interface JamKerja {
+  id: number; nama: string; tipe: string; jam_masuk: string; jam_keluar: string;
+  lintas_hari: boolean; toleransi_menit: number; hari_kerja: string | null; aktif: boolean;
+}
+export interface Roster {
+  id: number; karyawan_id: number; karyawan_nama: string; tanggal: string;
+  jam_kerja_id: number; jam_kerja_nama: string;
 }
 export interface PengajuanCuti {
   id: number; karyawan_id?: number; karyawan_nama?: string; divisi?: string; jenis: string;

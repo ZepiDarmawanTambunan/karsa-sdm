@@ -1,6 +1,8 @@
 pub mod user;
 pub mod karyawan;
 pub mod absensi;
+pub mod jam_kerja;
+pub mod roster;
 pub mod cuti;
 pub mod payroll;
 pub mod lowongan;

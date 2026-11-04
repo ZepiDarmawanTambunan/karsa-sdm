@@ -3,7 +3,8 @@ use crate::error::{AppError, AppResult};
 use crate::handlers::nama_karyawan;
 use crate::models::{AbsensiResponse, KaryawanIdInput, RekapItem};
 use crate::error::ValidJson;
-use crate::repositories::{AbsensiRepository, KaryawanRepository};
+use crate::repositories::{AbsensiRepository, JamKerjaRepository, KaryawanRepository, RosterRepository};
+use crate::services::jadwal;
 use crate::AppState;
 use axum::{extract::{Query, State}, Json};
 use chrono::{Datelike, Duration, Local};
@@ -12,7 +13,8 @@ use serde::Deserialize;
 
 /// Respons absensi memakai SNAPSHOT nama/divisi yang tersimpan di baris
 /// (migrasi 002); fallback ke data master hanya untuk baris sangat lama
-/// yang snapshot-nya kosong.
+/// yang snapshot-nya kosong. Snapshot JADWAL (migrasi 004) ikut dibaca
+/// apa adanya dari baris: nama pola/shift + jam jadwal saat check-in.
 async fn resp(st: &AppState, r: crate::entities::absensi::Model) -> AbsensiResponse {
     let nama = match &r.nama_snapshot { Some(n) if !n.is_empty() => n.clone(), _ => nama_karyawan(st, r.karyawan_id).await };
     let divisi = match &r.divisi_snapshot { Some(d) if !d.is_empty() => d.clone(), _ => KaryawanRepository::new(st.db.clone()).find_by_id(r.karyawan_id).await.ok().flatten().map(|k| k.divisi).unwrap_or_default() };
@@ -20,7 +22,31 @@ async fn resp(st: &AppState, r: crate::entities::absensi::Model) -> AbsensiRespo
         karyawan_nama: nama, divisi,
         id: r.id, karyawan_id: r.karyawan_id, tanggal: r.tanggal, jam_masuk: r.jam_masuk,
         jam_keluar: r.jam_keluar, status: r.status, lembur_jam: r.lembur_jam,
+        jadwal_nama: r.jadwal_nama_snapshot, jadwal_masuk: r.jadwal_masuk_snapshot,
+        jadwal_keluar: r.jadwal_keluar_snapshot, keterangan: r.keterangan,
     }
+}
+
+fn pola_dari(m: crate::entities::jam_kerja::Model) -> jadwal::Pola {
+    jadwal::Pola {
+        nama: m.nama, jam_masuk: m.jam_masuk, jam_keluar: m.jam_keluar,
+        lintas_hari: m.lintas_hari, toleransi_menit: m.toleransi_menit, hari_kerja: m.hari_kerja,
+    }
+}
+
+/// Resolusi jadwal yang berlaku untuk (karyawan, tanggal):
+/// roster shift hari itu mengalahkan pola TETAP; tanpa roster berlaku
+/// pola TETAP aktif (atau bawaan terbangun 08:00-17:00 Senin-Jumat
+/// bila pola tetap belum dibuat). Logika murninya di services::jadwal.
+async fn resolusi_untuk(st: &AppState, karyawan_id: i32, tanggal: &str, tanggal_naive: chrono::NaiveDate) -> AppResult<jadwal::JadwalBerlaku> {
+    let roster_repo = RosterRepository::new(st.db.clone());
+    let pola_repo = JamKerjaRepository::new(st.db.clone());
+    let roster_pola = match roster_repo.find_by_karyawan_tanggal(karyawan_id, tanggal).await? {
+        Some(r) => pola_repo.find_by_id(r.jam_kerja_id).await?.map(pola_dari),
+        None => None,
+    };
+    let tetap_pola = pola_repo.find_tetap_aktif().await?.map(pola_dari);
+    Ok(jadwal::resolusi(roster_pola, tetap_pola, tanggal_naive))
 }
 
 #[derive(Deserialize)]
@@ -48,9 +74,18 @@ pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): 
     if let Some(existing) = repo.find_by_karyawan_tanggal(body.karyawan_id, &tanggal).await? {
         return Ok(Json(resp(&st, existing).await));
     }
-    // Terlambat bila check-in lewat pukul 08:00.
-    let status = if jam.as_str() > "08:00" { "Terlambat" } else { "Hadir" };
-    let r = repo.create(body.karyawan_id, &tanggal, Some(jam), None, status, 0.0, &k.nama, &k.divisi).await?;
+    // Status Terlambat dari JADWAL YANG BERLAKU (roster shift atau
+    // pola TETAP + toleransinya) — bukan lagi hardcode 08:00. Jadwal
+    // yang dipakai DISALIN sebagai snapshot ke baris absensi.
+    let berlaku = resolusi_untuk(&st, body.karyawan_id, &tanggal, now.date_naive()).await?;
+    let status = jadwal::status_checkin(&jam, &berlaku);
+    let keterangan = if berlaku.di_luar_hari_kerja {
+        Some("Di luar hari kerja (pola tetap)")
+    } else { None };
+    let r = repo.create_berjadwal(
+        body.karyawan_id, &tanggal, Some(jam), None, status, 0.0, &k.nama, &k.divisi,
+        Some((&berlaku.nama, &berlaku.jam_masuk, &berlaku.jam_keluar)), keterangan,
+    ).await?;
     Ok(Json(resp(&st, r).await))
 }
 
@@ -59,11 +94,39 @@ pub async fn checkout(State(st): State<AppState>, _u: AuthUser, ValidJson(body):
     let now = Local::now();
     let tanggal = now.format("%Y-%m-%d").to_string();
     let jam = now.format("%H:%M").to_string();
-    let existing = repo.find_by_karyawan_tanggal(body.karyawan_id, &tanggal).await?
-        .ok_or_else(|| AppError::not_found("absensi hari ini tidak ditemukan; lakukan check-in dulu"))?;
-    let r = repo.checkout(existing.id, &jam).await?
-        .ok_or_else(|| AppError::not_found("absensi hari ini tidak ditemukan; lakukan check-in dulu"))?;
+    // Baris hari ini didahulukan. Bila tidak ada, cari baris KEMARIN
+    // yang belum check-out dan jadwal snapshot-nya lintas tengah
+    // malam (shift malam): check-out pagi ini menutup baris kemarin.
+    let mut berikutnya = false;
+    let existing = match repo.find_by_karyawan_tanggal(body.karyawan_id, &tanggal).await? {
+        Some(r) => Some(r),
+        None => {
+            let kemarin = (now.date_naive() - Duration::days(1)).format("%Y-%m-%d").to_string();
+            match repo.find_by_karyawan_tanggal(body.karyawan_id, &kemarin).await? {
+                Some(r) if r.jam_keluar.is_none() && jadwal_lintas(&r) => { berikutnya = true; Some(r) }
+                _ => None,
+            }
+        }
+    };
+    let existing = existing.ok_or_else(|| AppError::not_found("absensi tidak ditemukan; lakukan check-in dulu"))?;
+    // Lembur dihitung dari SNAPSHOT jadwal baris ini (bukan pola yang
+    // mungkin sudah berubah): menit setelah jam keluar jadwal.
+    let masuk_snap = existing.jadwal_masuk_snapshot.clone().unwrap_or_else(|| "08:00".to_string());
+    let keluar_snap = existing.jadwal_keluar_snapshot.clone().unwrap_or_else(|| "17:00".to_string());
+    let lintas = jadwal::menit(&keluar_snap) <= jadwal::menit(&masuk_snap);
+    let lembur = jadwal::hitung_lembur_jam(&masuk_snap, &keluar_snap, lintas, &jam, berikutnya);
+    let r = repo.checkout(existing.id, &jam, lembur).await?
+        .ok_or_else(|| AppError::not_found("absensi tidak ditemukan; lakukan check-in dulu"))?;
     Ok(Json(resp(&st, r).await))
+}
+
+/// Jadwal snapshot baris ini lintas tengah malam? (jam keluar jadwal
+/// tidak lebih besar dari jam masuk jadwal, mis. 23:00 -> 07:00.)
+fn jadwal_lintas(r: &crate::entities::absensi::Model) -> bool {
+    match (&r.jadwal_masuk_snapshot, &r.jadwal_keluar_snapshot) {
+        (Some(m), Some(k)) => jadwal::menit(k) <= jadwal::menit(m),
+        _ => false,
+    }
 }
 
 /// Ringkasan per status untuk minggu berjalan (Senin s/d hari ini).

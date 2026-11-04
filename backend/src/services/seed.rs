@@ -1,8 +1,9 @@
 //! Seed idempotent: hanya berjalan bila tabel users kosong.
 //! Semua penulisan lewat Repository (SeaORM), seperti jalur aplikasi.
 use crate::auth::hash_password;
-use crate::models::KaryawanInput;
+use crate::models::{JamKerjaInput, KaryawanInput};
 use crate::repositories::*;
+use crate::services::jadwal;
 use chrono::{Duration, Local};
 use sea_orm::DatabaseConnection;
 
@@ -51,7 +52,7 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
             if k.status.as_deref() == Some("Nonaktif") { continue; }
             let kid = ids[idx];
             if k.status.as_deref() == Some("Cuti") {
-                absensi.create(kid, &ds, None, None, "Izin", 0.0, &k.nama, &k.divisi).await?;
+                absensi.create_berjadwal(kid, &ds, None, None, "Izin", 0.0, &k.nama, &k.divisi, Some((jadwal::NAMA_TETAP_BAWAAN, "08:00", "17:00")), None).await?;
                 continue;
             }
             let pola = (idx as i64 + offset) % 10;
@@ -63,7 +64,9 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
                 _ => ("Hadir", Some("07:58".to_string()), 0.0),
             };
             let keluar = if masuk.is_some() { Some("17:00".to_string()) } else { None };
-            absensi.create(kid, &ds, masuk, keluar, status, lembur, &k.nama, &k.divisi).await?;
+            // Absensi historis seed mengikuti pola TETAP bawaan 08:00-17:00;
+            // snapshot jadwalnya ditulis persis seperti check-in nyata.
+            absensi.create_berjadwal(kid, &ds, masuk, keluar, status, lembur, &k.nama, &k.divisi, Some((jadwal::NAMA_TETAP_BAWAAN, "08:00", "17:00")), None).await?;
         }
     }
 
@@ -124,5 +127,49 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
     onboarding.create("Sari Melati", 65, "Pelatihan produk dan SOP divisi").await?;
     onboarding.create("Bima Aditya", 85, "Pendampingan buddy minggu pertama").await?;
 
+    Ok(())
+}
+
+fn jk(nama: &str, tipe: &str, masuk: &str, keluar: &str, lintas: bool, tol: i32, hari: Option<&str>) -> JamKerjaInput {
+    JamKerjaInput {
+        nama: nama.into(), tipe: tipe.into(), jam_masuk: masuk.into(), jam_keluar: keluar.into(),
+        lintas_hari: Some(lintas), toleransi_menit: Some(tol), hari_kerja: hari.map(|s| s.to_string()),
+    }
+}
+
+/// Seed JAM KERJA (migrasi 004) — berjalan TERPISAH dari seed utama
+/// dan idempotent berdasarkan isi tabelnya sendiri, supaya database
+/// lama yang ter-upgrade (sudah berisi user) tetap mendapat pola
+/// bawaan. Isi: pola TETAP perusahaan (Senin-Jumat 08:00-17:00,
+/// toleransi 0 — sama seperti perilaku lama) + 3 shift contoh
+/// (Pagi/Siang/Malam, Malam lintas hari) + roster contoh hari ini
+/// untuk tiga karyawan seed agar roster langsung terlihat bekerja.
+pub async fn seed_jam_kerja(db: DatabaseConnection) -> Result<(), sea_orm::DbErr> {
+    let pola = JamKerjaRepository::new(db.clone());
+    if pola.count().await? == 0 {
+        pola.create(&jk(jadwal::NAMA_TETAP_BAWAAN, "TETAP", "08:00", "17:00", false, 0, Some("1,2,3,4,5"))).await?;
+        pola.create(&jk("Shift Pagi", "SHIFT", "07:00", "15:00", false, 0, None)).await?;
+        pola.create(&jk("Shift Siang", "SHIFT", "15:00", "23:00", false, 0, None)).await?;
+        pola.create(&jk("Shift Malam", "SHIFT", "23:00", "07:00", true, 0, None)).await?;
+    }
+    let roster = RosterRepository::new(db.clone());
+    if roster.count().await? == 0 {
+        let karyawan = KaryawanRepository::new(db.clone());
+        let today = Local::now().date_naive();
+        let hari_ini = today.format("%Y-%m-%d").to_string();
+        let besok = (today + Duration::days(1)).format("%Y-%m-%d").to_string();
+        // (email karyawan seed, nama shift, tanggal)
+        let contoh: [(&str, &str, &str); 4] = [
+            ("joko.prasetyo@karsa.id", "Shift Pagi", &hari_ini),
+            ("joko.prasetyo@karsa.id", "Shift Pagi", &besok),
+            ("dedi.supriadi@karsa.id", "Shift Siang", &hari_ini),
+            ("eko.purnomo@karsa.id", "Shift Malam", &hari_ini),
+        ];
+        for (email, nama_shift, tanggal) in contoh {
+            if let (Some(k), Some(p)) = (karyawan.find_by_email(email).await?, pola.find_by_nama(nama_shift).await?) {
+                roster.upsert(k.id, tanggal, p.id).await?;
+            }
+        }
+    }
     Ok(())
 }

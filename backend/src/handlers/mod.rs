@@ -2,6 +2,7 @@ pub mod absensi;
 pub mod auth;
 pub mod cuti;
 pub mod dashboard;
+pub mod jam_kerja;
 pub mod karyawan;
 pub mod kinerja;
 pub mod payroll;
