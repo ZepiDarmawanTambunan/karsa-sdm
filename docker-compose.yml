@@ -33,6 +33,10 @@ services:
       DATABASE_URL: mysql://karsa:${MYSQL_PASSWORD:-karsa_dev_ganti_ini}@mysql:3306/karsa_db
       PORT: "8080"
       JWT_SECRET: ${JWT_SECRET:-ganti-dengan-secret-acak}
+      # Folder berkas unggahan dokumen (volume khusus di bawah).
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads-data:/app/uploads
     ports:
       - "8080:8080"
     depends_on:
@@ -51,3 +55,4 @@ services:
 
 volumes:
   mysql-data:
+  uploads-data:

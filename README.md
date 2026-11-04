@@ -146,9 +146,44 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
   menambah 3 shift contoh (Pagi 07:00–15:00, Siang 15:00–23:00, Malam
   23:00–07:00 lintas hari) + roster contoh. Pengelolaan di section
   "Jam Kerja — Tetap & Shift" pada halaman Absensi (Admin HR & Manajer).
+- **Dokumen pendukung & upload standar HR (migrasi 005).** Sebelumnya
+  fitur ini **belum ada sama sekali**; kini ada tabel `dokumen` +
+  unggah/daftar/unduh untuk tiga pemilik: **karyawan** (kategori KTP,
+  KK, NPWP, Ijazah, Transkrip Nilai, Foto, CV, Kontrak Kerja,
+  Paklaring, Sertifikat, Lainnya), **kandidat** (CV — penanda "CV ✓"
+  di papan rekrutmen), dan **cuti** (Surat Dokter/Bukti Lainnya).
+  Berkas divalidasi dari **magic bytes** (PDF/JPEG/PNG; CV boleh
+  DOC/DOCX), maks **5 MB** (413), tipe asing/palsu **415**, disimpan
+  dengan nama UUID di folder env `UPLOAD_DIR` (ter-gitignore; volume
+  compose `uploads-data`). Dokumen **diarsipkan, bukan dihapus**
+  (`DELETE /dokumen/:id`, Admin HR; bisa dipulihkan). Aturan standar:
+  **cuti Sakit > 1 hari tidak bisa disetujui sebelum ada lampiran**
+  Surat Dokter/Bukti Lainnya. Detail: PENJELASAN_KODE.md §13.
+- **Validator di SETIAP method + error tuntas.** Semua `:id` di path
+  divalidasi satu pola (`parse_id`: non-numerik/nol/negatif → 400
+  format tunggal, tak ada → 404); query GET tervalidasi (status ∈ enum,
+  tanggal kalender sah, periode `YYYY-MM`, rentang dari ≤ sampai);
+  DELETE tervalidasi peran/keberadaan/konflik (arsip ganda → 409).
+  Daftar kode error kini lengkap termasuk **413 PAYLOAD_TOO_LARGE**
+  dan **415 UNSUPPORTED_MEDIA_TYPE**; matriks validasi per endpoint
+  ada di PENJELASAN_KODE.md §13B.
 
 ## Verifikasi (VM agent, oleh koordinator)
 
+- **Ronde dokumen + validator semua method + error (2026-11-04):**
+  `cargo test` **14/14 tes integrasi + 7/7 unit hijau di MySQL 8.0.44
+  DAN di SQLite** (suite sama; tes baru: `dokumen_upload_unduh_arsip`,
+  `cuti_sakit_wajib_lampiran`, `matriks_negatif`). Migrasi **005 teruji
+  dari DB kosong (001→005) di kedua dialek** lewat suite, dan sebagai
+  **upgrade di `karsa_db` berpenduduk** (001–005 tercatat, dokumen 0,
+  seed utuh). E2E curl di MySQL: unggah KTP PDF → 200 metadata benar,
+  unggah Foto PNG → 200, **PDF palsu → 415 format tunggal**, unduh →
+  **checksum byte identik**, arsip → daftar menyusut, **arsip ganda →
+  409**. Uji browser lokal **9/9 PASS, 0 error konsol aplikasi** (login
+  → panel Dokumen di mode ubah karyawan → unggah `ktp.pdf` muncul di
+  daftar → unduh terpicu & berkas tiba → unggah `.exe` ditolak pesan
+  klien → unggah PDF palsu menampilkan pesan 415 server). Frontend
+  `npm run build` lolos.
 - **Ronde manajemen akun + jam kerja fixed/shift (2026-11-04):**
   `cargo test` **11/11 tes integrasi + 7/7 unit hijau di MySQL 8.0.44
   DAN di SQLite** (suite sama; tes baru: akun hanya dibuat Admin HR —
@@ -202,8 +237,12 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
   di `backend/src/services/payroll.rs`, bukan perhitungan pajak resmi (TER/DJP).
 - Google Fonts (Fraunces) gagal dimuat dari Chromium uji lokal karena egress
   sandbox VM; di jaringan normal termuat, dan fallback serif tetap terbaca.
-- Repo GitHub privat sudah ter-push untuk rilis sebelumnya; perubahan
-  ronde nonaktif/dinamis/validator/snapshot dan ronde manajemen
-  akun/jam kerja baru **commit lokal**, belum di-push (menunggu perintah
-  user). Belum ada: deploy publik, lupa password via email (jalur
-  pemulihan = reset sandi oleh Admin HR), dan ekspor selain CSV cuti.
+- Repo GitHub privat ter-push sampai migrasi 004 (`c04b406`); ronde
+  dokumen/validator/error (migrasi 005) baru **commit lokal**, belum
+  di-push (menunggu perintah user). Belum ada: deploy publik, lupa
+  password via email (jalur pemulihan = reset sandi oleh Admin HR),
+  dan ekspor selain CSV cuti.
+- Dua sisa penolakan bawaan Axum dicatat jujur di PENJELASAN_KODE.md
+  §13C: body upload > 6 MB bisa ditolak 413 bawaan framework sebelum
+  handler berjalan, dan query id non-numerik (`?karyawan_id=abc`)
+  masih penolakan deserialisasi Query bawaan.

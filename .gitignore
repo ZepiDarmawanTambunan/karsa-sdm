@@ -22,6 +22,10 @@ out/
 *.db-shm
 *.db-wal
 
+# Berkas unggahan dokumen (dibuat otomatis saat runtime; TIDAK PERNAH di-commit)
+uploads/
+**/uploads/
+
 # Log & OS
 *.log
 .DS_Store

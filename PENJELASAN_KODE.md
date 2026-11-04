@@ -443,3 +443,138 @@ tabel pola (ubah/tambah/nonaktifkan), form pasang roster + daftar
 roster + hapus jadwal, dan kolom **Jadwal (snapshot)** & **Keterangan**
 baru di Rekap Absensi. Pengelolaan hanya dirender untuk Admin HR &
 Manajer; daftar pola/roster tetap dinamis dari API untuk semua peran.
+
+## 13. Dokumen pendukung & upload, validator semua method, error (migrasi 005)
+
+Tiga perintah user: (A) *"Cek seperti dokumen pendukung dan yang perlu
+diupload apakah sudah diterapkan atau belum. Tambahkan sesuai standar"*
+— hasil audit: fitur dokumen/upload **belum ada sama sekali** (tidak ada
+multipart/FormData/input file di backend maupun frontend), jadi dibangun
+baru penuh. (B) *"Pastikan di setiap post put delete bahkan get memiliki
+validator"*. (C) *"Dan handling error yang tepat"*.
+
+### A. Dokumen pendukung (standar HR)
+
+**Model** (`005_dokumen.sql`, kedua dialek): tabel `dokumen` —
+`pemilik_tipe` (`KARYAWAN`/`KANDIDAT`/`CUTI`), `pemilik_id`, `kategori`,
+`nama_asli`, `nama_simpan` (**UUID + ekstensi kanonik dari isi berkas** —
+nama asli tidak pernah menjadi path, anti path-traversal), `mime`,
+`ukuran` (byte), `diupload_oleh_id` + `pengunggah_snapshot` (nama
+pengunggah sebagai teks, prinsip snapshot §10), `aktif` (arsip),
+`dibuat_pada`; indeks `(pemilik_tipe, pemilik_id)`. Entity/repository/
+handler: `entities/dokumen.rs`, `repositories/dokumen.rs`,
+`handlers/dokumen.rs` (SeaORM tetap hanya di Repository).
+
+**Kategori standar** (enum satu sumber di `services/validasi.rs`):
+karyawan — KTP, KK, NPWP, Ijazah, Transkrip Nilai, Foto, CV, Kontrak
+Kerja, Paklaring, Sertifikat, Lainnya; kandidat — CV, Lainnya;
+cuti — Surat Dokter, Bukti Lainnya.
+
+**Endpoint** (semua ber-auth; daftar hanya mengembalikan dokumen aktif
+dan **tanpa** nama_simpan/path fisik):
+
+| Endpoint | Peran | Catatan |
+|---|---|---|
+| `POST /api/karyawan/:id/dokumen` | Admin HR, Manajer | multipart: field teks `kategori` + file `file` |
+| `POST /api/kandidat/:id/dokumen` | Admin HR, Manajer | CV boleh DOC/DOCX selain PDF/JPG/PNG |
+| `POST /api/cuti/:id/dokumen` | semua peran login | lampiran pengajuan |
+| `GET /api/{karyawan,kandidat,cuti}/:id/dokumen` | login; cuti: Admin HR/Manajer/pemilik cuti tertaut | pemilik tak ada → 404 |
+| `GET /api/dokumen/:id/unduh` | Admin HR/Manajer selalu; Karyawan hanya dokumennya/pengajuannya sendiri | byte asli, Content-Type dari metadata, Content-Disposition nama asli |
+| `DELETE /api/dokumen/:id` | Admin HR | **arsip** (`aktif=false`), bukan hapus — berkas & metadata tetap; sudah arsip → 409 |
+| `PUT /api/dokumen/:id/pulihkan` | Admin HR | batalkan arsip; sudah aktif → 409 |
+
+Dokumen terarsip hanya terlihat/dapat diunduh Admin HR (peran lain 404,
+agar keberadaannya tidak bocor).
+
+**Penyimpanan:** folder env `UPLOAD_DIR` (bawaan `backend/uploads/`),
+dibuat otomatis saat startup, masuk `.gitignore` (`uploads/`), dan di
+compose menjadi volume `uploads-data:/app/uploads` untuk layanan `api`.
+
+**Validasi berkas** (di service/handler sebelum simpan, format error
+tunggal): file wajib ada & tidak kosong (400); kategori harus sah untuk
+pemiliknya (400); pemilik harus ada (404); ukuran maks **5 MB → 413
+PAYLOAD_TOO_LARGE** (route upload juga dilapisi `DefaultBodyLimit` 6 MB);
+tipe dibuktikan dari **magic bytes isi** — PDF `%PDF`, JPEG `FF D8 FF`,
+PNG `89 50 4E 47`, DOC `D0 CF 11 E0`, DOCX/ZIP `PK` — ekstensi `.pdf`
+berisi teks → **415 UNSUPPORTED_MEDIA_TYPE**; DOC/DOCX untuk karyawan →
+415. Kegagalan IO simpan → 500 generik (detail di log).
+
+**Aturan standar cuti sakit:** pengajuan jenis Sakit (termasuk "Izin
+Sakit") berdurasi inklusif **> 1 hari tidak dapat disetujui**
+(`PUT /api/cuti/:id/status` → Disetujui) sebelum ada lampiran aktif
+berkategori Surat Dokter/Bukti Lainnya — ditolak **400** dengan pesan
+beralasan. Pengajuan tetap boleh dibuat dulu; lampiran menyusul.
+Frontend menandainya dengan lencana "Belum ada Surat Dokter — belum bisa
+disetujui" pada pengajuan Sakit > 1 hari yang masih Menunggu.
+
+**Frontend:** komponen `web/src/components/DokumenPanel.tsx` dipakai di
+tiga halaman — panel Dokumen pada mode ubah Karyawan; tombol Dokumen/CV
++ penanda "CV ✓ / Belum ada CV" per kandidat di Rekrutmen; kolom
+Lampiran + panel per pengajuan di Cuti. `lib/api.ts` bertambah
+`upload()` (FormData, hanya header Authorization) & `unduh()` (blob →
+unduhan browser); validasi klien (ekstensi per pemilik & ≤ 5 MB) sebelum
+kirim, API tetap penegak utama; pesan 413/415 dari server tampil apa
+adanya.
+
+### B. Matriks validasi per endpoint (semua method)
+
+Pola id path **satu untuk semua**: handler menerima `Path<String>` dan
+memanggil `validasi::parse_id` — id non-numerik/nol/negatif → **400**
+(bukan teks bawaan Axum), id sah tapi tak ada → **404**.
+
+| Kelompok endpoint | Body (POST/PUT) | Path | Query (GET) | Peran |
+|---|---|---|---|---|
+| `POST /auth/login` | email format + sandi wajib | — | — | publik |
+| `PUT /auth/sandi` | sandi lama wajib (401 bila salah), baru min. 8 & berbeda | — | — | login |
+| `/pengguna` POST/PUT/`/:id/sandi`/`/:id/status` | `validasi_pengguna`: nama, email unik (409), peran ∈ enum, sandi min. 8, tautan karyawan ada (404) & belum tertaut (409) | `parse_id` | — | Admin HR (403) |
+| `GET /pengguna` | — | — | (tanpa param) | Admin HR |
+| `/karyawan` POST/PUT | `validasi_karyawan` lengkap | `parse_id` | `status` ∈ enum (400 bila ngawur); `search`/`divisi` bebas | login; status hanya Admin HR |
+| `DELETE /karyawan/:id` | — | `parse_id` | — | selalu **405** (by design) |
+| `/absensi` GET | — | — | `tanggal` kalender sah (400) | login |
+| `POST /absensi/checkin` & `/checkout` | `karyawan_id` > 0; karyawan ada (404); Nonaktif ditolak (400) | — | — | login |
+| `GET /absensi/rekap` | — | — | rentang tanggal sah & dari ≤ sampai | login |
+| `/jam-kerja` POST/PUT/`/:id/status` | `HH:MM` ketat, masuk ≠ keluar, toleransi 0–120, nama unik (409) | `parse_id` | (tanpa param) | tulis: Admin HR & Manajer |
+| `/roster` POST, `DELETE /roster/:id` | karyawan & pola ada (404), pola harus SHIFT aktif | `parse_id`; tak ada → 404 | `dari`/`sampai` sah & dari ≤ sampai | tulis: Admin HR & Manajer |
+| `/cuti` POST | `validasi_cuti`: karyawan ada (404), selesai ≥ mulai, jenis sah | — | `status` ∈ enum | login |
+| `PUT /cuti/:id/status` | status ∈ enum; **aturan lampiran Sakit > 1 hari** | `parse_id` | — | Admin HR & Manajer |
+| `GET /cuti/export` | — | — | mengikuti filter daftar | Admin HR & Manajer |
+| `/payroll` GET, `POST /generate`, `PUT /:id/status` | periode `YYYY-MM`; status ∈ enum | `parse_id` | `periode` `YYYY-MM` | login |
+| `/lowongan` POST/PUT | `validasi_lowongan` | `parse_id` | — | login |
+| `/kandidat` POST, `PUT /:id/tahap` | lowongan ada (404); tahap ∈ enum | `parse_id` | `lowongan_id` > 0 | login |
+| `/kinerja` POST/GET | karyawan ada (404), skor 0–100, periode | — | `periode` `YYYY-MM` | login |
+| Dokumen (§A) | multipart: kategori per pemilik, file & magic bytes, ≤ 5 MB | `parse_id`; pemilik/dokumen tak ada → 404 | — | per tabel §A; arsip/pulih Admin HR; arsip ganda → 409 |
+
+Catatan jujur — param yang **tidak ada tidak diada-adakan**: daftar
+pengguna tidak punya param `peran`, daftar kandidat tidak punya param
+`tahap`, daftar pola jam-kerja tanpa query.
+
+### C. Kode error lengkap & jaminan format
+
+Satu-satunya bentuk respons gagal di seluruh API:
+`{"error":{"code":"...","message":"..."}}` —
+
+| HTTP | code | Arti |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | input/body/path/query/multipart tidak sah |
+| 401 | `UNAUTHORIZED` | token tidak ada/tidak valid/akun nonaktif/sandi lama salah |
+| 403 | `FORBIDDEN` | peran tidak berhak |
+| 404 | `NOT_FOUND` | sumber daya/relasi/alamat API tidak ditemukan |
+| 405 | `METHOD_NOT_ALLOWED` | metode tidak didukung (mis. DELETE karyawan) |
+| 409 | `CONFLICT` | duplikat unik / status konflik (sudah arsip, dsb.) |
+| 413 | `PAYLOAD_TOO_LARGE` | berkas > 5 MB |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | tipe berkas tak dikenal/tak diizinkan (magic bytes) |
+| 500 | `INTERNAL_ERROR` | kesalahan server — pesan generik; detail (DbErr/SQL/IO) **hanya di log server** |
+
+Audit jalur request: `unwrap`/`expect`/`panic!` tidak ada di
+handlers/repositories; di services hanya di kode `#[cfg(test)]`; sisanya
+murni startup & primitif kripto infallible. Test `matriks_negatif`
+mengunci format untuk kasus tiap method dan menegaskan respons
+400/404 bebas substring `DbErr`/`sqlx`/`SELECT`/nama dialek.
+
+**Sisa penolakan bawaan framework (dicatat apa adanya):** (1) body
+upload yang melampaui `DefaultBodyLimit` 6 MB dapat ditolak lebih dulu
+oleh Axum dengan 413 bawaannya sebelum handler berjalan — berkas 5–6 MB
+tetap tertangani format tunggal oleh handler (413 `PAYLOAD_TOO_LARGE`);
+(2) parameter query id numerik di luar pola path (`?karyawan_id=abc`,
+`?lowongan_id=abc`) masih penolakan deserialisasi Query bawaan Axum —
+nilai numerik ≤ 0 sudah dipetakan ke 400 format tunggal.
