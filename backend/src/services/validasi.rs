@@ -15,13 +15,14 @@
 //!   tahap kandidat, status lowongan);
 //! - periode payroll format YYYY-MM (bulan 01..=12).
 use crate::error::{AppError, AppResult};
-use crate::models::{CutiInput, JamKerjaInput, KandidatInput, KaryawanInput, KinerjaInput, LowonganInput, RosterInput};
+use crate::models::{CutiInput, JamKerjaInput, KandidatInput, KaryawanInput, KinerjaInput, LowonganInput, PerjalananInput, RosterInput};
 use chrono::NaiveDate;
 
 pub const PERAN: [&str; 3] = ["Admin HR", "Manajer", "Karyawan"];
 pub const TIPE_JAM_KERJA: [&str; 2] = ["TETAP", "SHIFT"];
 pub const STATUS_KARYAWAN: [&str; 3] = ["Aktif", "Cuti", "Nonaktif"];
 pub const STATUS_CUTI: [&str; 3] = ["Menunggu", "Disetujui", "Ditolak"];
+pub const STATUS_PERJALANAN: [&str; 3] = ["Menunggu", "Disetujui", "Ditolak"];
 pub const STATUS_PAYROLL: [&str; 2] = ["Proses", "Terbayar"];
 pub const STATUS_LOWONGAN: [&str; 2] = ["Aktif", "Ditutup"];
 pub const TAHAP_KANDIDAT: [&str; 6] = ["Melamar", "Screening", "Wawancara", "Offering", "Diterima", "Ditolak"];
@@ -30,9 +31,11 @@ pub const TAHAP_KANDIDAT: [&str; 6] = ["Melamar", "Screening", "Wawancara", "Off
 pub const PEMILIK_KARYAWAN: &str = "KARYAWAN";
 pub const PEMILIK_KANDIDAT: &str = "KANDIDAT";
 pub const PEMILIK_CUTI: &str = "CUTI";
+pub const PEMILIK_DINAS: &str = "DINAS";
 pub const KATEGORI_KARYAWAN: [&str; 11] = ["KTP", "KK", "NPWP", "Ijazah", "Transkrip Nilai", "Foto", "CV", "Kontrak Kerja", "Paklaring", "Sertifikat", "Lainnya"];
 pub const KATEGORI_KANDIDAT: [&str; 2] = ["CV", "Lainnya"];
 pub const KATEGORI_CUTI: [&str; 2] = ["Surat Dokter", "Bukti Lainnya"];
+pub const KATEGORI_DINAS: [&str; 4] = ["Surat Tugas", "Bukti Transport", "Bukti Penginapan", "Lainnya"];
 /// Batas ukuran berkas dokumen: 5 MB.
 pub const MAKS_UKURAN_DOKUMEN: usize = 5 * 1024 * 1024;
 
@@ -42,6 +45,7 @@ pub fn validasi_kategori_dokumen(pemilik_tipe: &str, kategori: &str) -> AppResul
         PEMILIK_KARYAWAN => &KATEGORI_KARYAWAN,
         PEMILIK_KANDIDAT => &KATEGORI_KANDIDAT,
         PEMILIK_CUTI => &KATEGORI_CUTI,
+        PEMILIK_DINAS => &KATEGORI_DINAS,
         _ => return Err(AppError::bad("tipe pemilik dokumen tidak valid")),
     };
     validasi_enum(kategori, "kategori", daftar)
@@ -65,8 +69,8 @@ pub fn deteksi_tipe(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Tipe berkas yang diizinkan per pemilik: KARYAWAN & CUTI hanya
-/// PDF/JPEG/PNG; KANDIDAT boleh tambahan DOC/DOCX (CV).
+/// Tipe berkas yang diizinkan per pemilik: KARYAWAN, CUTI & DINAS
+/// hanya PDF/JPEG/PNG; KANDIDAT boleh tambahan DOC/DOCX (CV).
 pub fn tipe_dokumen_diizinkan(pemilik_tipe: &str, mime: &str) -> bool {
     match mime {
         "application/pdf" | "image/jpeg" | "image/png" => true,
@@ -165,6 +169,7 @@ pub fn validasi_karyawan(i: &KaryawanInput) -> AppResult<()> {
 
 pub fn validasi_status_karyawan(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_KARYAWAN) }
 pub fn validasi_status_cuti(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_CUTI) }
+pub fn validasi_status_perjalanan(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_PERJALANAN) }
 pub fn validasi_status_payroll(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_PAYROLL) }
 
 pub fn validasi_cuti(i: &CutiInput) -> AppResult<()> {
@@ -175,6 +180,25 @@ pub fn validasi_cuti(i: &CutiInput) -> AppResult<()> {
         return Err(AppError::bad("tanggal_selesai tidak boleh lebih awal dari tanggal_mulai"));
     }
     if let Some(a) = &i.alasan { maks(a, "alasan", 500)?; }
+    Ok(())
+}
+
+/// Perjalanan dinas: tujuan & keperluan wajib (batas panjang seperti
+/// field teks master lain); tanggal kembali tidak boleh lebih awal
+/// dari tanggal berangkat; semua komponen biaya >= 0 (0 sah, mis.
+/// transport ditanggung kantor). total_biaya tidak divalidasi di
+/// sini karena tidak diterima dari klien — dihitung Service.
+pub fn validasi_perjalanan(i: &PerjalananInput) -> AppResult<()> {
+    wajib_maks(&i.tujuan, "tujuan", 150)?;
+    wajib_maks(&i.keperluan, "keperluan", 500)?;
+    let berangkat = validasi_tanggal(&i.tanggal_berangkat, "tanggal_berangkat")?;
+    let kembali = validasi_tanggal(&i.tanggal_kembali, "tanggal_kembali")?;
+    if kembali < berangkat {
+        return Err(AppError::bad("tanggal_kembali tidak boleh lebih awal dari tanggal_berangkat"));
+    }
+    if i.biaya_transport < 0 { return Err(AppError::bad("biaya_transport tidak boleh negatif")); }
+    if i.biaya_penginapan < 0 { return Err(AppError::bad("biaya_penginapan tidak boleh negatif")); }
+    if i.uang_harian < 0 { return Err(AppError::bad("uang_harian tidak boleh negatif")); }
     Ok(())
 }
 

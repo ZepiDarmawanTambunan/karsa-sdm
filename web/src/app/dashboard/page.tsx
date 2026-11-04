@@ -22,7 +22,7 @@ export default function DashboardPage() {
     } catch (e) { setError(errMsg(e)); }
   }
 
-  const maxBar = Math.max(1, ...(data?.grafik_kehadiran || []).map((g) => Math.max(g.hadir, g.terlambat, g.izin)));
+  const maxBar = Math.max(1, ...(data?.grafik_kehadiran || []).map((g) => Math.max(g.hadir, g.terlambat, g.izin, g.dinas || 0)));
 
   return (
     <AppShell>
@@ -60,12 +60,13 @@ export default function DashboardPage() {
                         <div style={{ display: "flex", gap: 3, alignItems: "flex-end", height: 120 }}>
                           <div className="bar" style={{ height: `${Math.max(4, (g.hadir / maxBar) * 110)}px`, width: 22 }} title={`Hadir: ${g.hadir}`} />
                           <div className="bar late" style={{ height: `${Math.max(4, (g.terlambat / maxBar) * 110)}px`, width: 22 }} title={`Terlambat: ${g.terlambat}`} />
+                          <div className="bar dinas" style={{ height: `${Math.max(4, ((g.dinas || 0) / maxBar) * 110)}px`, width: 22 }} title={`Dinas: ${g.dinas || 0}`} />
                         </div>
                         <small>{g.hari || g.tanggal}</small>
                       </div>
                     ))}
                   </div>
-                  <p style={{ fontSize: 12.5, marginBottom: 0 }}>🟧 Hadir &nbsp; 🟨 Terlambat &nbsp; (izin tercatat di rekap Absensi)</p>
+                  <p style={{ fontSize: 12.5, marginBottom: 0 }}>🟧 Hadir &nbsp; 🟨 Terlambat &nbsp; 🟦 Dinas &nbsp; (izin tercatat di rekap Absensi)</p>
                 </>
               )}
             </div>

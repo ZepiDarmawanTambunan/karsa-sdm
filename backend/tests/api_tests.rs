@@ -1112,3 +1112,265 @@ async fn celah_format_error_upload_besar_dan_query_non_numerik() {
     let (s, rows) = req(&app, Method::GET, "/api/kandidat?lowongan_id=1", Some(&admin), None).await;
     assert_eq!(s, StatusCode::OK, "{rows}");
 }
+
+#[tokio::test]
+async fn perjalanan_dinas_alur_dan_absensi() {
+    let app = test_app("perjalanan").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+
+    // Karyawan uji baru (tanpa baris absensi seed sama sekali).
+    let (s, v) = req(&app, Method::POST, "/api/karyawan", Some(&admin), Some(json!({
+        "nama": "Dinas Orang", "email": "dinas.orang@karsa.id", "telepon": "0812",
+        "divisi": "Operasional", "jabatan": "Staff Logistik", "status": "Aktif",
+        "tanggal_masuk": "2024-02-01", "gaji_pokok": 7000000 }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let kid = v["id"].as_i64().unwrap();
+
+    // Buat pengajuan 3 hari: total dihitung SERVER =
+    // 500_000 + 900_000 + 200_000 x 3 = 2_000_000; snapshot terisi.
+    let (s, p) = req(&app, Method::POST, "/api/perjalanan", Some(&kary), Some(json!({
+        "karyawan_id": kid, "tujuan": "Surabaya", "keperluan": "Audit gudang cabang",
+        "tanggal_berangkat": "2027-05-10", "tanggal_kembali": "2027-05-12",
+        "biaya_transport": 500000, "biaya_penginapan": 900000, "uang_harian": 200000 }))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["status"], "Menunggu");
+    assert_eq!(p["jumlah_hari"], 3);
+    assert_eq!(p["total_biaya"], 2000000);
+    assert_eq!(p["karyawan_nama"], "Dinas Orang");
+    assert_eq!(p["divisi"], "Operasional");
+    assert_eq!(p["jabatan"], "Staff Logistik");
+    let pid = p["id"].as_i64().unwrap();
+
+    // GET satu pengajuan.
+    let (s, v) = req(&app, Method::GET, &format!("/api/perjalanan/{pid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["tujuan"], "Surabaya");
+
+    // Filter list: status & karyawan & rentang tanggal.
+    let (s, rows) = req(&app, Method::GET, &format!("/api/perjalanan?status=Menunggu&karyawan_id={kid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    assert!(rows.as_array().unwrap().iter().any(|r| r["id"].as_i64() == Some(pid)));
+    let (s, rows) = req(&app, Method::GET, "/api/perjalanan?dari=2027-05-01&sampai=2027-05-31", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(rows.as_array().unwrap().iter().any(|r| r["id"].as_i64() == Some(pid)));
+    let (s, rows) = req(&app, Method::GET, "/api/perjalanan?dari=2027-06-01&sampai=2027-06-30", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!rows.as_array().unwrap().iter().any(|r| r["id"].as_i64() == Some(pid)));
+
+    // Peran Karyawan menyetujui -> 403 format tunggal.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid}/status"), Some(&kary), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    assert_format_error(&v);
+
+    // Admin menyetujui -> baris absensi "Dinas" muncul untuk 3 tanggal
+    // dengan penanda pengajuan ini; belum ada baris lain untuknya.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "Disetujui");
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    let dinas: Vec<&Value> = rows.as_array().unwrap().iter().filter(|r| r["status"] == "Dinas").collect();
+    assert_eq!(dinas.len(), 3, "{rows}");
+    let tanggal: Vec<&str> = dinas.iter().map(|r| r["tanggal"].as_str().unwrap()).collect();
+    assert_eq!(tanggal, ["2027-05-10", "2027-05-11", "2027-05-12"]);
+    assert!(dinas.iter().all(|r| r["keterangan"].as_str() == Some(&format!("Perjalanan dinas #{pid}"))), "{rows}");
+    assert!(dinas.iter().all(|r| r["jam_masuk"].is_null()));
+
+    // Rekap absensi mengenali status Dinas; dasbor tidak error dan
+    // grafik membawa kolom dinas.
+    let (s, rekap) = req(&app, Method::GET, "/api/absensi/rekap", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{rekap}");
+    assert!(rekap.as_array().unwrap().iter().any(|r| r["status"] == "Dinas"), "{rekap}");
+    let (s, dash) = req(&app, Method::GET, "/api/dashboard", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{dash}");
+    assert!(dash["grafik_kehadiran"][0].get("dinas").is_some(), "{dash}");
+
+    // Persetujuan kedua yang tumpang tindih TIDAK menduplikasi baris
+    // dan TIDAK menimpa baris Dinas pengajuan pertama.
+    let (s, p2) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(json!({
+        "karyawan_id": kid, "tujuan": "Bandung", "keperluan": "Pelatihan",
+        "tanggal_berangkat": "2027-05-11", "tanggal_kembali": "2027-05-13",
+        "biaya_transport": 0, "biaya_penginapan": 0, "uang_harian": 100000 }))).await;
+    assert_eq!(s, StatusCode::OK, "{p2}");
+    let pid2 = p2["id"].as_i64().unwrap();
+    let (s, _) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid2}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let semua = rows.as_array().unwrap();
+    assert_eq!(semua.len(), 4, "{rows}"); // 10,11,12 dari #1 + 13 dari #2
+    let baris13 = semua.iter().find(|r| r["tanggal"] == "2027-05-13").unwrap();
+    assert_eq!(baris13["keterangan"], format!("Perjalanan dinas #{pid2}"));
+
+    // Ubah pengajuan #1 dari Disetujui -> Ditolak: baris Dinas
+    // miliknya dibersihkan (10 hilang); baris milik #2 tetap
+    // (11, 12, 13 tetap Dinas dengan penanda masing-masing).
+    let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid}/status"), Some(&admin), Some(json!({ "status": "Ditolak" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "Ditolak");
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let sisa = rows.as_array().unwrap();
+    assert_eq!(sisa.len(), 3, "{rows}");
+    assert!(sisa.iter().all(|r| r["status"] == "Dinas"));
+    assert!(sisa.iter().all(|r| r["keterangan"].as_str() == Some(&format!("Perjalanan dinas #{pid2}"))), "{rows}");
+    assert!(!sisa.iter().any(|r| r["tanggal"] == "2027-05-10"));
+
+    // Setujui kembali #1 -> baris 2027-05-10 dibuat ulang (idempotent
+    // dua arah); total baris kembali 4.
+    let (s, _) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(rows.as_array().unwrap().len(), 4, "{rows}");
+
+    // Baris absensi yang SUDAH ADA tidak ditimpa: Dewi (akun karyawan)
+    // punya baris seed untuk hari ini; perjalanan yang disetujui
+    // mencakup hari ini tidak mengubah status baris itu.
+    let (s, list) = req(&app, Method::GET, "/api/karyawan?search=Dewi", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let dewi = list[0]["id"].as_i64().unwrap();
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={dewi}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let hari_ini = rows.as_array().unwrap().last().unwrap().clone();
+    let tgl_ini = hari_ini["tanggal"].as_str().unwrap().to_string();
+    let status_awal = hari_ini["status"].as_str().unwrap().to_string();
+    let (s, p3) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(json!({
+        "karyawan_id": dewi, "tujuan": "Jakarta", "keperluan": "Rapat klien",
+        "tanggal_berangkat": tgl_ini, "tanggal_kembali": tgl_ini,
+        "biaya_transport": 100000, "biaya_penginapan": 0, "uang_harian": 150000 }))).await;
+    assert_eq!(s, StatusCode::OK, "{p3}");
+    let pid3 = p3["id"].as_i64().unwrap();
+    let (s, _) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid3}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={dewi}&tanggal={tgl_ini}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let baris = rows.as_array().unwrap();
+    assert_eq!(baris.len(), 1, "{rows}");
+    assert_eq!(baris[0]["status"], status_awal, "baris lama tidak boleh ditimpa menjadi Dinas");
+
+    // Ekspor CSV memuat pengajuan-pengajuan di atas.
+    let (s, raw, ctype) = req_unduh(&app, "/api/perjalanan/ekspor", Some(&admin)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ctype.as_deref(), Some("text/csv; charset=utf-8"));
+    let csv = String::from_utf8(raw).unwrap();
+    assert!(csv.starts_with("id,karyawan_id,karyawan_nama"), "{csv}");
+    assert!(csv.contains("Surabaya") && csv.contains("Bandung") && csv.contains("2000000"), "{csv}");
+
+    // DELETE perjalanan -> 405 format tunggal, barisnya tetap ada.
+    let (s, v) = req(&app, Method::DELETE, &format!("/api/perjalanan/{pid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED, "{v}");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::GET, &format!("/api/perjalanan/{pid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["tujuan"], "Surabaya");
+}
+
+#[tokio::test]
+async fn perjalanan_dinas_validasi_dan_dokumen() {
+    let app = test_app("perjalananneg").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+
+    let (s, list) = req(&app, Method::GET, "/api/karyawan?search=Dewi", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let kid = list[0]["id"].as_i64().unwrap();
+    let dasar = json!({
+        "karyawan_id": kid, "tujuan": "Medan", "keperluan": "Kunjungan proyek",
+        "tanggal_berangkat": "2027-06-01", "tanggal_kembali": "2027-06-02",
+        "biaya_transport": 100000, "biaya_penginapan": 200000, "uang_harian": 100000 });
+
+    // Tanggal terbalik -> 400 format tunggal.
+    let mut buruk = dasar.clone(); buruk["tanggal_kembali"] = json!("2027-05-31");
+    let (s, v) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(buruk)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    // Biaya negatif (setiap komponen) -> 400.
+    for field in ["biaya_transport", "biaya_penginapan", "uang_harian"] {
+        let mut buruk = dasar.clone(); buruk[field] = json!(-1);
+        let (s, v) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(buruk)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{field}: {v}");
+        assert_format_error(&v);
+    }
+    // Tujuan kosong -> 400; tanggal tidak valid -> 400.
+    let mut buruk = dasar.clone(); buruk["tujuan"] = json!("  ");
+    let (s, _) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(buruk)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let mut buruk = dasar.clone(); buruk["tanggal_berangkat"] = json!("2027-13-01");
+    let (s, _) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(buruk)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Karyawan tidak ada -> 404 format tunggal.
+    let mut buruk = dasar.clone(); buruk["karyawan_id"] = json!(999999);
+    let (s, v) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(buruk)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+    // Id path non-numerik & 0 -> 400 format tunggal (bukan 404 bawaan).
+    for uri in ["/api/perjalanan/abc", "/api/perjalanan/0"] {
+        let (s, v) = req(&app, Method::GET, uri, Some(&admin), None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{uri}: {v}");
+        assert_format_error(&v);
+    }
+    // Id sah tapi tidak ada -> 404; tanpa token -> 401.
+    let (s, v) = req(&app, Method::GET, "/api/perjalanan/999999", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::GET, "/api/perjalanan", None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "{v}");
+    assert_format_error(&v);
+    // Query tidak sah -> 400 format tunggal.
+    for uri in ["/api/perjalanan?status=Ngawur", "/api/perjalanan?dari=2027-06-10&sampai=2027-06-01",
+                "/api/perjalanan?dari=2027-13-01", "/api/perjalanan?karyawan_id=abc"] {
+        let (s, v) = req(&app, Method::GET, uri, Some(&admin), None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{uri}: {v}");
+        assert_format_error(&v);
+    }
+    // Status tidak sah pada PUT -> 400; status untuk id tak ada -> 404.
+    let (s, p) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(dasar.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    let pid = p["id"].as_i64().unwrap();
+    let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid}/status"), Some(&admin), Some(json!({ "status": "Ngawur" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    let (s, v) = req(&app, Method::PUT, "/api/perjalanan/999999/status", Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+
+    // --- Dokumen DINAS ---
+    // Unggah Surat Tugas (PDF) oleh peran Karyawan (akun tertaut ke
+    // Dewi, pemilik pengajuan ini) -> 200, pemilik_tipe DINAS.
+    let pdf: &[u8] = b"%PDF-1.4\n% surat tugas uji perjalanan\n%%EOF";
+    let (s, v) = unggah_dok(&app, &format!("/api/perjalanan/{pid}/dokumen"), Some(&kary), "Surat Tugas", "tugas.pdf", pdf).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["pemilik_tipe"], "DINAS");
+    assert_eq!(v["kategori"], "Surat Tugas");
+    let did = v["id"].as_i64().unwrap();
+    // Daftar memuatnya (admin & akun tertaut sama-sama boleh).
+    let (s, rows) = req(&app, Method::GET, &format!("/api/perjalanan/{pid}/dokumen"), Some(&kary), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    // Unduh -> byte identik.
+    let (s, raw, _) = req_unduh(&app, &format!("/api/dokumen/{did}/unduh"), Some(&admin)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(raw, pdf);
+    // Kategori milik pemilik lain -> 400; DOCX untuk DINAS -> 415;
+    // pemilik perjalanan tidak ada -> 404.
+    let (s, v) = unggah_dok(&app, &format!("/api/perjalanan/{pid}/dokumen"), Some(&admin), "KTP", "ktp.pdf", pdf).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    let mut docx: Vec<u8> = b"PK\x03\x04".to_vec();
+    docx.extend_from_slice(b"isi-docx-dinas");
+    let (s, _) = unggah_dok(&app, &format!("/api/perjalanan/{pid}/dokumen"), Some(&admin), "Bukti Transport", "tiket.docx", &docx).await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let (s, v) = unggah_dok(&app, "/api/perjalanan/999999/dokumen", Some(&admin), "Surat Tugas", "tugas.pdf", pdf).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+
+    // TANPA aturan blokir persetujuan: pengajuan tanpa lampiran pun
+    // boleh disetujui (beda dengan cuti sakit > 1 hari).
+    let mut lain = dasar.clone(); lain["tujuan"] = json!("Semarang");
+    let (s, p2) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(lain)).await;
+    assert_eq!(s, StatusCode::OK, "{p2}");
+    let pid2 = p2["id"].as_i64().unwrap();
+    let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid2}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "Disetujui");
+}

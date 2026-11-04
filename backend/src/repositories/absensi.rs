@@ -61,6 +61,23 @@ impl AbsensiRepository {
     pub async fn find_by_id(&self, id: i32) -> Result<Option<absensi::Model>, DbErr> {
         absensi::Entity::find_by_id(id).one(&self.db).await
     }
+    /// Hapus baris absensi "Dinas" OTOMATIS milik satu perjalanan
+    /// dinas: yang dicari adalah baris berstatus "Dinas" dengan
+    /// keterangan = penanda perjalanan itu DAN tanpa jam masuk.
+    /// Dipakai saat status perjalanan berubah dari Disetujui menjadi
+    /// bukan Disetujui. Baris absensi lain — check-in manual, seed,
+    /// atau "Dinas" dari perjalanan lain — TIDAK pernah tersentuh
+    /// karena penandanya unik per pengajuan dan baris buatan sistem
+    /// tidak punya jam masuk. Mengembalikan jumlah baris terhapus.
+    pub async fn hapus_dinas_otomatis(&self, karyawan_id: i32, penanda: &str) -> Result<u64, DbErr> {
+        let res = absensi::Entity::delete_many()
+            .filter(absensi::Column::KaryawanId.eq(karyawan_id))
+            .filter(absensi::Column::Status.eq("Dinas"))
+            .filter(absensi::Column::Keterangan.eq(penanda))
+            .filter(absensi::Column::JamMasuk.is_null())
+            .exec(&self.db).await?;
+        Ok(res.rows_affected)
+    }
     pub async fn count_on(&self, tanggal: &str, statuses: &[&str]) -> Result<u64, DbErr> {
         let mut cond = Condition::any();
         for s in statuses { cond = cond.add(absensi::Column::Status.eq(*s)); }

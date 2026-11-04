@@ -1,6 +1,7 @@
 //! DOKUMEN & UPLOAD (migrasi 005).
 //!
-//! Berkas diunggah lewat multipart ke karyawan / kandidat / cuti,
+//! Berkas diunggah lewat multipart ke karyawan / kandidat / cuti /
+//! perjalanan dinas (pemilik DINAS, migrasi 006),
 //! disimpan di folder `upload_dir` (state) dengan nama acak UUID +
 //! ekstensi dari MAGIC BYTES (tidak pernah dari nama asli), dan
 //! metadata-nya dicatat lewat DokumenRepository (SeaORM hanya di
@@ -9,11 +10,12 @@
 //!
 //! Aturan akses yang diterapkan:
 //! - Unggah dokumen karyawan & kandidat: hanya Admin HR / Manajer.
-//!   Unggah lampiran cuti: peran login mana pun.
+//!   Unggah lampiran cuti & perjalanan dinas: peran login mana pun.
 //! - Daftar dokumen karyawan/kandidat: semua peran login. Daftar
-//!   dokumen cuti: Admin HR / Manajer, atau user yang akunnya
-//!   tertaut ke karyawan pemilik cuti (AuthUser.karyawan_id —
-//!   ekstraktor kini membawa tautan ini dari baris user di DB).
+//!   dokumen cuti & perjalanan dinas: Admin HR / Manajer, atau user
+//!   yang akunnya tertaut ke karyawan pemilik pengajuan
+//!   (AuthUser.karyawan_id — ekstraktor kini membawa tautan ini dari
+//!   baris user di DB).
 //! - Unduh per dokumen: Admin HR & Manajer selalu boleh; peran lain
 //!   bila ia pengunggahnya (diupload_oleh_id), atau dokumen milik
 //!   karyawan yang tertaut akunnya, atau dokumen milik cuti dari
@@ -24,7 +26,7 @@
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::models::DokumenResponse;
-use crate::repositories::{CutiRepository, DokumenRepository, KandidatRepository, KaryawanRepository};
+use crate::repositories::{CutiRepository, DokumenRepository, KandidatRepository, KaryawanRepository, PerjalananRepository};
 use crate::services::validasi;
 use crate::AppState;
 use axum::{
@@ -73,6 +75,7 @@ async fn pastikan_pemilik(st: &AppState, pemilik_tipe: &str, pemilik_id: i32) ->
     let ada = match pemilik_tipe {
         validasi::PEMILIK_KARYAWAN => KaryawanRepository::new(st.db.clone()).find_by_id(pemilik_id).await?.is_some(),
         validasi::PEMILIK_KANDIDAT => KandidatRepository::new(st.db.clone()).find_by_id(pemilik_id).await?.is_some(),
+        validasi::PEMILIK_DINAS => PerjalananRepository::new(st.db.clone()).find_by_id(pemilik_id).await?.is_some(),
         _ => CutiRepository::new(st.db.clone()).find_by_id(pemilik_id).await?.is_some(),
     };
     if ada { Ok(()) } else { Err(AppError::not_found("pemilik dokumen tidak ditemukan")) }
@@ -81,7 +84,9 @@ async fn pastikan_pemilik(st: &AppState, pemilik_tipe: &str, pemilik_id: i32) ->
 async fn unggah(st: &AppState, user: &AuthUser, pemilik_tipe: &str, raw_id: &str, mut multipart: Multipart) -> AppResult<Json<DokumenResponse>> {
     // Urutan: peran dulu (401 dari ekstraktor sudah terjadi sebelum
     // handler; di sini 403), lalu id path (400), lalu pemilik (404).
-    if pemilik_tipe != validasi::PEMILIK_CUTI {
+    // Lampiran pengajuan (CUTI & DINAS) boleh diunggah peran login
+    // mana pun; dokumen karyawan/kandidat hanya pengelola.
+    if pemilik_tipe != validasi::PEMILIK_CUTI && pemilik_tipe != validasi::PEMILIK_DINAS {
         wajib_pengelola(user)?;
     }
     let pemilik_id = validasi::parse_id(raw_id, "id pemilik dokumen")?;
@@ -165,18 +170,27 @@ pub async fn upload_kandidat(State(st): State<AppState>, user: AuthUser, Path(id
 pub async fn upload_cuti(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, multipart: Multipart) -> AppResult<Json<DokumenResponse>> {
     unggah(&st, &user, validasi::PEMILIK_CUTI, &id, multipart).await
 }
+pub async fn upload_perjalanan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, multipart: Multipart) -> AppResult<Json<DokumenResponse>> {
+    unggah(&st, &user, validasi::PEMILIK_DINAS, &id, multipart).await
+}
 
 async fn daftar(st: &AppState, user: &AuthUser, pemilik_tipe: &str, raw_id: &str) -> AppResult<Json<Vec<DokumenResponse>>> {
     let pemilik_id = validasi::parse_id(raw_id, "id pemilik dokumen")?;
     pastikan_pemilik(st, pemilik_tipe, pemilik_id).await?;
-    if pemilik_tipe == validasi::PEMILIK_CUTI
+    if (pemilik_tipe == validasi::PEMILIK_CUTI || pemilik_tipe == validasi::PEMILIK_DINAS)
         && user.peran != "Admin HR" && user.peran != "Manajer" {
-        // Daftar lampiran cuti: hanya pengelola, atau user yang
-        // akunnya tertaut ke karyawan pemilik cuti ini.
-        let cuti = CutiRepository::new(st.db.clone()).find_by_id(pemilik_id).await?
-            .ok_or_else(|| AppError::not_found("pemilik dokumen tidak ditemukan"))?;
-        if user.karyawan_id != Some(cuti.karyawan_id) {
-            return Err(AppError::Forbidden("Anda tidak berhak melihat lampiran cuti ini".into()));
+        // Daftar lampiran pengajuan (cuti / perjalanan dinas): hanya
+        // pengelola, atau user yang akunnya tertaut ke karyawan
+        // pemilik pengajuan ini.
+        let pemilik_karyawan_id = if pemilik_tipe == validasi::PEMILIK_CUTI {
+            CutiRepository::new(st.db.clone()).find_by_id(pemilik_id).await?
+                .ok_or_else(|| AppError::not_found("pemilik dokumen tidak ditemukan"))?.karyawan_id
+        } else {
+            PerjalananRepository::new(st.db.clone()).find_by_id(pemilik_id).await?
+                .ok_or_else(|| AppError::not_found("pemilik dokumen tidak ditemukan"))?.karyawan_id
+        };
+        if user.karyawan_id != Some(pemilik_karyawan_id) {
+            return Err(AppError::Forbidden("Anda tidak berhak melihat lampiran pengajuan ini".into()));
         }
     }
     let repo = DokumenRepository::new(st.db.clone());
@@ -193,6 +207,9 @@ pub async fn list_kandidat(State(st): State<AppState>, user: AuthUser, Path(id):
 pub async fn list_cuti(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
     daftar(&st, &user, validasi::PEMILIK_CUTI, &id).await
 }
+pub async fn list_perjalanan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
+    daftar(&st, &user, validasi::PEMILIK_DINAS, &id).await
+}
 
 /// Hak unduh peran non-pengelola (lihat aturan di kepala modul).
 async fn boleh_unduh(st: &AppState, user: &AuthUser, doc: &crate::entities::dokumen::Model) -> AppResult<bool> {
@@ -203,6 +220,10 @@ async fn boleh_unduh(st: &AppState, user: &AuthUser, doc: &crate::entities::doku
         validasi::PEMILIK_CUTI => {
             let cuti = CutiRepository::new(st.db.clone()).find_by_id(doc.pemilik_id).await?;
             Ok(match cuti { Some(c) => user.karyawan_id == Some(c.karyawan_id), None => false })
+        }
+        validasi::PEMILIK_DINAS => {
+            let perjalanan = PerjalananRepository::new(st.db.clone()).find_by_id(doc.pemilik_id).await?;
+            Ok(match perjalanan { Some(p) => user.karyawan_id == Some(p.karyawan_id), None => false })
         }
         _ => Ok(false),
     }

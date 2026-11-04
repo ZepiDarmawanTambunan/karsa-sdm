@@ -8,6 +8,7 @@ function chipClass(status: string) {
   const s = (status || "").toLowerCase();
   if (s.includes("hadir")) return "hadir";
   if (s.includes("terlambat")) return "terlambat";
+  if (s.includes("dinas")) return "dinas";
   if (s.includes("izin") || s.includes("cuti") || s.includes("sakit")) return "izin";
   if (s.includes("alpa")) return "alpa";
   return "default";

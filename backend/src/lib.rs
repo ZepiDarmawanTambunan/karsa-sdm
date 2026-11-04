@@ -62,6 +62,15 @@ pub fn build_app(state: AppState) -> Router {
         // PENTING: /cuti/export didaftarkan SEBELUM /cuti/:id agar tidak bentrok.
         .route("/cuti/export", get(handlers::cuti::export))
         .route("/cuti/:id/status", put(handlers::cuti::update_status))
+        // Perjalanan dinas (migrasi 006). TIDAK ADA DELETE perjalanan:
+        // DELETE /perjalanan/:id menjawab 405 format tunggal —
+        // pengajuan yang salah diarahkan ke status Ditolak.
+        .route("/perjalanan", get(handlers::perjalanan::list).post(handlers::perjalanan::create))
+        // PENTING: /perjalanan/ekspor SEBELUM /perjalanan/:id agar tidak bentrok.
+        .route("/perjalanan/ekspor", get(handlers::perjalanan::export))
+        .route("/perjalanan/:id", get(handlers::perjalanan::get_one)
+            .delete(handlers::perjalanan::hapus_tidak_didukung))
+        .route("/perjalanan/:id/status", put(handlers::perjalanan::update_status))
         .route("/payroll", get(handlers::payroll::list))
         .route("/payroll/generate", post(handlers::payroll::generate))
         .route("/payroll/:id/status", put(handlers::payroll::update_status))
@@ -85,6 +94,8 @@ pub fn build_app(state: AppState) -> Router {
             .post(handlers::dokumen::upload_kandidat).layer(DefaultBodyLimit::disable()))
         .route("/cuti/:id/dokumen", get(handlers::dokumen::list_cuti)
             .post(handlers::dokumen::upload_cuti).layer(DefaultBodyLimit::disable()))
+        .route("/perjalanan/:id/dokumen", get(handlers::dokumen::list_perjalanan)
+            .post(handlers::dokumen::upload_perjalanan).layer(DefaultBodyLimit::disable()))
         .route("/dokumen/:id/unduh", get(handlers::dokumen::unduh))
         .route("/dokumen/:id", axum::routing::delete(handlers::dokumen::arsip))
         .route("/dokumen/:id/pulihkan", put(handlers::dokumen::pulihkan))

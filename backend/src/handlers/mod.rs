@@ -8,6 +8,7 @@ pub mod karyawan;
 pub mod kinerja;
 pub mod payroll;
 pub mod pengguna;
+pub mod perjalanan;
 pub mod rekrutmen;
 
 use crate::repositories::KaryawanRepository;

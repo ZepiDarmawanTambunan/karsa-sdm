@@ -180,7 +180,7 @@ export function isOffline(e: unknown): boolean {
 export interface DashboardData {
   total_karyawan: number; hadir_hari_ini: number; sedang_cuti: number;
   lowongan_aktif: number; pengajuan_menunggu_jumlah: number;
-  grafik_kehadiran: { tanggal: string; hari: string; hadir: number; terlambat: number; izin: number }[];
+  grafik_kehadiran: { tanggal: string; hari: string; hadir: number; terlambat: number; izin: number; dinas: number }[];
   onboarding: { id: number; nama: string; tahap_persen: number; tugas: string }[];
   persetujuan_menunggu: PengajuanCuti[];
   jadwal_wawancara: { id: number; kandidat_nama: string; posisi: string; waktu: string }[];
@@ -221,7 +221,7 @@ export interface Kandidat {
   id: number; nama: string; email?: string; telepon?: string; posisi?: string;
   lowongan_id?: number; tahap: string;
 }
-export type PemilikDokumen = "KARYAWAN" | "KANDIDAT" | "CUTI";
+export type PemilikDokumen = "KARYAWAN" | "KANDIDAT" | "CUTI" | "DINAS";
 export interface Dokumen {
   id: number; pemilik_tipe: PemilikDokumen; pemilik_id: number; kategori: string;
   nama_asli: string; mime: string; ukuran: number; diupload_oleh: string;
@@ -232,9 +232,19 @@ export type DokumenResponse = Dokumen;
 export const KATEGORI_KARYAWAN = ["KTP", "KK", "NPWP", "Ijazah", "Transkrip Nilai", "Foto", "CV", "Kontrak Kerja", "Paklaring", "Sertifikat", "Lainnya"];
 export const KATEGORI_KANDIDAT = ["CV", "Lainnya"];
 export const KATEGORI_CUTI = ["Surat Dokter", "Bukti Lainnya"];
-/** Segmen path daftar dokumen per tipe pemilik. */
+export const KATEGORI_DINAS = ["Surat Tugas", "Bukti Transport", "Bukti Penginapan", "Lainnya"];
+/** Segmen path daftar dokumen per tipe pemilik (DINAS -> /perjalanan). */
+const SEGMEN_DOKUMEN: Record<PemilikDokumen, string> = {
+  KARYAWAN: "karyawan", KANDIDAT: "kandidat", CUTI: "cuti", DINAS: "perjalanan",
+};
 export function pathDokumen(pemilikTipe: PemilikDokumen, pemilikId: number): string {
-  return `/${pemilikTipe.toLowerCase()}/${pemilikId}/dokumen`;
+  return `/${SEGMEN_DOKUMEN[pemilikTipe]}/${pemilikId}/dokumen`;
+}
+export interface Perjalanan {
+  id: number; karyawan_id: number; karyawan_nama?: string; divisi?: string; jabatan?: string;
+  tujuan: string; keperluan: string; tanggal_berangkat: string; tanggal_kembali: string;
+  jumlah_hari: number; biaya_transport: number; biaya_penginapan: number; uang_harian: number;
+  total_biaya: number; status: string; dibuat_pada: string;
 }
 export interface Kinerja {
   id: number; karyawan_id?: number; karyawan_nama?: string; divisi?: string; jabatan?: string;

@@ -145,7 +145,7 @@ pub async fn rekap(State(st): State<AppState>, _u: AuthUser) -> AppResult<Json<V
     let today = Local::now().date_naive();
     let senin = today - Duration::days(today.weekday().num_days_from_monday() as i64);
     let rows = repo.list_between(&senin.format("%Y-%m-%d").to_string(), &today.format("%Y-%m-%d").to_string()).await?;
-    let mut out: Vec<RekapItem> = ["Hadir", "Terlambat", "Izin", "Alpa"].iter()
+    let mut out: Vec<RekapItem> = ["Hadir", "Terlambat", "Izin", "Alpa", "Dinas"].iter()
         .map(|s| RekapItem { status: s.to_string(), jumlah: rows.iter().filter(|r| r.status == *s).count() as i64 }).collect();
     out.retain(|_| true);
     Ok(Json(out))

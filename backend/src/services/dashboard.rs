@@ -43,11 +43,11 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
     for i in 0..7 {
         let d = dari + Duration::days(i);
         let ds = d.format("%Y-%m-%d").to_string();
-        let (mut h, mut t, mut iz) = (0i64, 0i64, 0i64);
+        let (mut h, mut t, mut iz, mut dn) = (0i64, 0i64, 0i64, 0i64);
         for r in rows.iter().filter(|r| r.tanggal == ds) {
-            match r.status.as_str() { "Hadir" => h += 1, "Terlambat" => t += 1, "Izin" => iz += 1, _ => {} }
+            match r.status.as_str() { "Hadir" => h += 1, "Terlambat" => t += 1, "Izin" => iz += 1, "Dinas" => dn += 1, _ => {} }
         }
-        grafik.push(GrafikItem { tanggal: ds, hari: nama_hari(d.weekday()).to_string(), hadir: h, terlambat: t, izin: iz });
+        grafik.push(GrafikItem { tanggal: ds, hari: nama_hari(d.weekday()).to_string(), hadir: h, terlambat: t, izin: iz, dinas: dn });
     }
 
     let mut persetujuan_menunggu = Vec::new();

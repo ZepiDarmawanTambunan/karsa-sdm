@@ -86,6 +86,23 @@ pub struct CutiInput { pub karyawan_id: i32, pub jenis: String, pub tanggal_mula
 #[derive(Deserialize)]
 pub struct StatusInput { pub status: String }
 
+// ---------- Perjalanan Dinas (migrasi 006) ----------
+// total_biaya tidak diterima dari klien: dihitung server dari tiga
+// komponen biaya dan jumlah hari inklusif (service perjalanan).
+#[derive(Serialize)]
+pub struct PerjalananResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub jabatan: String,
+    pub tujuan: String, pub keperluan: String, pub tanggal_berangkat: String, pub tanggal_kembali: String,
+    pub jumlah_hari: i64, pub biaya_transport: i64, pub biaya_penginapan: i64, pub uang_harian: i64,
+    pub total_biaya: i64, pub status: String, pub dibuat_pada: String,
+}
+#[derive(Deserialize)]
+pub struct PerjalananInput {
+    pub karyawan_id: i32, pub tujuan: String, pub keperluan: String,
+    pub tanggal_berangkat: String, pub tanggal_kembali: String,
+    pub biaya_transport: i64, pub biaya_penginapan: i64, pub uang_harian: i64,
+}
+
 // ---------- Payroll ----------
 #[derive(Serialize)]
 pub struct PayrollResponse {
@@ -139,7 +156,7 @@ pub struct DokumenResponse {
 
 // ---------- Dashboard ----------
 #[derive(Serialize)]
-pub struct GrafikItem { pub tanggal: String, pub hari: String, pub hadir: i64, pub terlambat: i64, pub izin: i64 }
+pub struct GrafikItem { pub tanggal: String, pub hari: String, pub hadir: i64, pub terlambat: i64, pub izin: i64, pub dinas: i64 }
 #[derive(Serialize)]
 pub struct OnboardingItem { pub id: i32, pub nama: String, pub tahap_persen: i32, pub tugas: String }
 #[derive(Serialize)]
