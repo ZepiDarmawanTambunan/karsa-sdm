@@ -14,12 +14,16 @@
 //!   seed, dsb.) TIDAK pernah ditimpa.
 //! - Saat status berubah dari Disetujui menjadi bukan Disetujui,
 //!   baris "Dinas" otomatis milik pengajuan itu dibersihkan lewat
-//!   penandanya (lihat AbsensiRepository::hapus_dinas_otomatis) —
-//!   baris buatan manusia tidak tersentuh. Menyetujui kembali akan
-//!   membuat ulang baris yang hilang, jadi kedua arah idempotent.
+//!   penandanya — DENGAN satu pengecualian aman: tanggal yang masih
+//!   dicakup perjalanan LAIN yang Disetujui untuk karyawan yang
+//!   sama barisnya DIPERTAHANKAN dan penandanya dialihkan ke
+//!   perjalanan penutup itu (jadi pembersihan perjalanan penutup
+//!   nantinya tetap menemukannya). Baris buatan manusia tidak
+//!   pernah tersentuh. Menyetujui kembali akan membuat ulang baris
+//!   yang hilang, jadi kedua arah idempotent.
 use crate::entities::perjalanan_dinas::Model as Perjalanan;
 use crate::error::AppResult;
-use crate::repositories::{AbsensiRepository, KaryawanRepository};
+use crate::repositories::{AbsensiRepository, KaryawanRepository, PerjalananRepository};
 use chrono::{Duration, NaiveDate};
 use sea_orm::DatabaseConnection;
 
@@ -81,12 +85,31 @@ pub async fn sinkronkan_absensi_dinas(db: &DatabaseConnection, p: &Perjalanan) -
     Ok(())
 }
 
-/// Bersihkan baris absensi "Dinas" otomatis milik pengajuan ini.
-/// Mengembalikan jumlah baris yang dibersihkan.
+/// Bersihkan baris absensi "Dinas" otomatis milik pengajuan ini:
+/// per baris penanda pengajuan ini — bila tanggalnya masih dicakup
+/// perjalanan lain yang DISETUJUI untuk karyawan yang sama, baris
+/// DIPERTAHANKAN dan penandanya dialihkan ke perjalanan penutup
+/// itu; selain itu baris dihapus. (Perbandingan tanggal string ISO
+/// YYYY-MM-DD setara perbandingan kronologis.)
+/// Mengembalikan jumlah baris yang benar-benar dihapus.
 pub async fn bersihkan_absensi_dinas(db: &DatabaseConnection, p: &Perjalanan) -> AppResult<u64> {
-    let n = AbsensiRepository::new(db.clone())
-        .hapus_dinas_otomatis(p.karyawan_id, &penanda_absensi(p.id)).await?;
-    Ok(n)
+    let absensi = AbsensiRepository::new(db.clone());
+    let rows = absensi.list_dinas_otomatis(p.karyawan_id, &penanda_absensi(p.id)).await?;
+    if rows.is_empty() { return Ok(0); }
+    let lain = PerjalananRepository::new(db.clone())
+        .list_disetujui_karyawan(p.karyawan_id, p.id).await?;
+    let mut dihapus = 0u64;
+    for r in rows {
+        let penutup = lain.iter().find(|l| {
+            l.tanggal_berangkat.as_str() <= r.tanggal.as_str()
+                && r.tanggal.as_str() <= l.tanggal_kembali.as_str()
+        });
+        match penutup {
+            Some(l) => { absensi.ubah_keterangan(r.id, &penanda_absensi(l.id)).await?; }
+            None => { dihapus += absensi.hapus_by_id(r.id).await?; }
+        }
+    }
+    Ok(dihapus)
 }
 
 #[cfg(test)]

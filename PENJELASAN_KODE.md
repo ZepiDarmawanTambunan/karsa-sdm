@@ -668,12 +668,19 @@ DINAS dipetakan ke `/perjalanan` di `pathDokumen`).
   perjalanan lain) **tidak pernah ditimpa** — teruji untuk baris seed
   pada hari yang sama dan untuk dua persetujuan yang tumpang tindih.
 - Saat status berubah **dari Disetujui ke status lain**, baris
-  "Dinas" otomatis milik pengajuan itu **dibersihkan** lewat
-  penandanya (`AbsensiRepository::hapus_dinas_otomatis`: status
-  Dinas + keterangan = penanda + jam masuk NULL — baris buatan
-  manusia tidak bisa tersentuh). Menyetujui kembali membuat ulang
+  "Dinas" otomatis milik pengajuan itu **dibersihkan** per baris
+  lewat penandanya (baris teridentifikasi lewat status Dinas +
+  keterangan = penanda + jam masuk NULL — baris buatan manusia
+  tidak bisa tersentuh), **dengan satu pengecualian aman**: tanggal
+  yang masih dicakup perjalanan **lain yang Disetujui** untuk
+  karyawan yang sama barisnya **dipertahankan** dan penandanya
+  **dialihkan** ke perjalanan penutup itu — jadi tidak ada tanggal
+  yang kehilangan status Dinas-nya selagi masih ada persetujuan
+  yang mencakupnya, dan pembersihan perjalanan penutup nantinya
+  tetap menemukan baris itu. Menyetujui kembali membuat ulang
   baris yang hilang; kedua arah idempotent (terkunci di test
-  integrasi & E2E).
+  integrasi, termasuk kasus dua persetujuan tumpang tindih yang
+  salah satunya dibatalkan).
 - **Rekap absensi** kini memuat status "Dinas" di daftar statusnya;
   **grafik dashboard** menghitung kolom `dinas` per hari (field baru
   `GrafikItem.dinas`, bar ketiga 🟦 di kartu grafik) tanpa mengubah

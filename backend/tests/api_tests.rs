@@ -1204,8 +1204,10 @@ async fn perjalanan_dinas_alur_dan_absensi() {
     assert_eq!(baris13["keterangan"], format!("Perjalanan dinas #{pid2}"));
 
     // Ubah pengajuan #1 dari Disetujui -> Ditolak: baris Dinas
-    // miliknya dibersihkan (10 hilang); baris milik #2 tetap
-    // (11, 12, 13 tetap Dinas dengan penanda masing-masing).
+    // tanggal 10 (hanya dicakup #1) dibersihkan; tanggal 11 & 12
+    // masih dicakup #2 yang Disetujui, jadi barisnya DIPERTAHANKAN
+    // dan penandanya dialihkan ke #2 (bersama baris 13 milik #2,
+    // sisa 3 baris semuanya berpenanda #2).
     let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid}/status"), Some(&admin), Some(json!({ "status": "Ditolak" }))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "Ditolak");

@@ -178,7 +178,10 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
   ke Ditolak). Saat **disetujui**, absensi karyawan otomatis
   berstatus **"Dinas"** untuk tanggal yang belum punya baris
   (baris lama tidak ditimpa); bila persetujuan dibatalkan, baris
-  Dinas otomatis itu dibersihkan lewat penanda uniknya. Lampiran
+  Dinas otomatis itu dibersihkan lewat penanda uniknya — kecuali
+  tanggal yang masih dicakup perjalanan lain yang disetujui:
+  barisnya dipertahankan dan penandanya dialihkan ke perjalanan
+  penutup itu. Lampiran
   memakai sistem dokumen yang sama dengan pemilik **DINAS**
   (Surat Tugas, Bukti Transport, Bukti Penginapan, Lainnya; maks
   5 MB, magic bytes) — **tanpa** aturan blokir persetujuan. Ada

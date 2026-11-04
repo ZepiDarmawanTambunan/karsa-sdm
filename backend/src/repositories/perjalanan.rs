@@ -38,6 +38,17 @@ impl PerjalananRepository {
             ..Default::default()
         }.insert(&self.db).await
     }
+    /// Pengajuan DISETUJUI milik satu karyawan, kecuali satu id —
+    /// dipakai service saat membersihkan absensi "Dinas": tanggal
+    /// yang masih dicakup salah satu pengajuan ini barisnya
+    /// dipertahankan (penandanya dialihkan), bukan dihapus.
+    pub async fn list_disetujui_karyawan(&self, karyawan_id: i32, kecuali_id: i32) -> Result<Vec<perjalanan_dinas::Model>, DbErr> {
+        perjalanan_dinas::Entity::find()
+            .filter(perjalanan_dinas::Column::KaryawanId.eq(karyawan_id))
+            .filter(perjalanan_dinas::Column::Status.eq("Disetujui"))
+            .filter(perjalanan_dinas::Column::Id.ne(kecuali_id))
+            .order_by_asc(perjalanan_dinas::Column::Id).all(&self.db).await
+    }
     pub async fn update_status(&self, id: i32, status: &str) -> Result<Option<perjalanan_dinas::Model>, DbErr> {
         let Some(m) = self.find_by_id(id).await? else { return Ok(None) };
         let mut a: perjalanan_dinas::ActiveModel = m.into();

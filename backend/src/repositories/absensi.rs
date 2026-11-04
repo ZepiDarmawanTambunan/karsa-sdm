@@ -61,21 +61,34 @@ impl AbsensiRepository {
     pub async fn find_by_id(&self, id: i32) -> Result<Option<absensi::Model>, DbErr> {
         absensi::Entity::find_by_id(id).one(&self.db).await
     }
-    /// Hapus baris absensi "Dinas" OTOMATIS milik satu perjalanan
-    /// dinas: yang dicari adalah baris berstatus "Dinas" dengan
-    /// keterangan = penanda perjalanan itu DAN tanpa jam masuk.
-    /// Dipakai saat status perjalanan berubah dari Disetujui menjadi
-    /// bukan Disetujui. Baris absensi lain — check-in manual, seed,
-    /// atau "Dinas" dari perjalanan lain — TIDAK pernah tersentuh
-    /// karena penandanya unik per pengajuan dan baris buatan sistem
-    /// tidak punya jam masuk. Mengembalikan jumlah baris terhapus.
-    pub async fn hapus_dinas_otomatis(&self, karyawan_id: i32, penanda: &str) -> Result<u64, DbErr> {
-        let res = absensi::Entity::delete_many()
+    /// Daftar baris absensi "Dinas" OTOMATIS milik satu perjalanan
+    /// dinas: status "Dinas" + keterangan = penanda perjalanan itu +
+    /// tanpa jam masuk (baris buatan sistem). Baris absensi lain —
+    /// check-in manual, seed, atau "Dinas" perjalanan lain — tidak
+    /// pernah cocok dengan penanda unik per pengajuan ini.
+    pub async fn list_dinas_otomatis(&self, karyawan_id: i32, penanda: &str) -> Result<Vec<absensi::Model>, DbErr> {
+        absensi::Entity::find()
             .filter(absensi::Column::KaryawanId.eq(karyawan_id))
             .filter(absensi::Column::Status.eq("Dinas"))
             .filter(absensi::Column::Keterangan.eq(penanda))
             .filter(absensi::Column::JamMasuk.is_null())
-            .exec(&self.db).await?;
+            .order_by_asc(absensi::Column::Tanggal).all(&self.db).await
+    }
+    /// Alihkan penanda keterangan satu baris absensi ke perjalanan
+    /// dinas lain (dipakai saat baris "Dinas" tetap berlaku karena
+    /// dicakup perjalanan lain yang Disetujui — lihat service
+    /// perjalanan). None bila baris tidak ada.
+    pub async fn ubah_keterangan(&self, id: i32, penanda_baru: &str) -> Result<Option<absensi::Model>, DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(None) };
+        let mut a: absensi::ActiveModel = m.into();
+        a.keterangan = Set(Some(penanda_baru.to_string()));
+        Ok(Some(a.update(&self.db).await?))
+    }
+    /// Hapus SATU baris absensi berdasarkan id. Pemanggil (service
+    /// perjalanan) hanya memanggil ini untuk baris "Dinas" otomatis
+    /// yang sudah teridentifikasi lewat penandanya.
+    pub async fn hapus_by_id(&self, id: i32) -> Result<u64, DbErr> {
+        let res = absensi::Entity::delete_by_id(id).exec(&self.db).await?;
         Ok(res.rows_affected)
     }
     pub async fn count_on(&self, tanggal: &str, statuses: &[&str]) -> Result<u64, DbErr> {
