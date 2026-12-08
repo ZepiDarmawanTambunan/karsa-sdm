@@ -188,8 +188,109 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
   ekspor CSV (`GET /perjalanan/ekspor`). Detail: PENJELASAN_KODE.md
   §14.
 
+## Pengembangan Indonesia (ronde 2026-12-08, migrasi 007–012)
+
+Penerapan penuh dokumen rancangan `RANCANGAN_KARSA_INDONESIA.md`
+(Bab 3–7 & 11) ke aplikasi asli. Panduan mencoba:
+**PANDUAN_TESTING_LOKAL.md**. Detail teknis: PENJELASAN_KODE.md §15.
+
+- **Pengaturan Parameter (migrasi 007).** Semua persen & angka
+  perhitungan kini **parameter berversi** di tabel `parameter_sistem`
+  (32 kunci: BPJS Kesehatan, BPJS Ketenagakerjaan, Pajak, Lembur,
+  Lainnya): Admin HR mengubah → **versi baru, bukan menimpa**; nilai
+  di luar rentang sah → 400; penanda **menyimpang dari regulasi** +
+  tombol kembalikan ke regulasi; riwayat lengkap. Tabel referensi
+  pajak sebagai DATA: `ref_ptkp` (8 status), `ref_tarif_pasal17`,
+  `ref_tarif_ter` (**125 lapisan A/B/C lengkap**, terverifikasi
+  silang terhadap semua lapisan yang terdokumentasi di dokumen
+  rancangan & file referensi regulasi; sumber transkripsi publik
+  Lampiran PP 58/2023 — **tetap wajib verifikasi konsultan pajak**).
+  Plafon upah JP memakai **Rp11.086.300** (terkonfirmasi berlaku
+  1 Maret 2026, pemberitahuan BPJS B/1226/022026), bukan angka lama
+  dokumen. Perhitungan selalu memakai versi parameter yang berlaku
+  pada periode perhitungan.
+- **Payroll RESMI menggantikan rumus contoh (migrasi 008).**
+  Komponen gaji sebagai data (`komponen_gaji` + penugasan per
+  karyawan dengan override); karyawan punya `status_ptkp` tervalidasi
+  (TK/0–K/3), NPWP, kelas risiko JKK, saklar ikut BPJS, bank.
+  Bruto pajak = pokok + penghasilan kena pajak + premi **JKK/JKM
+  perusahaan** (PMK 168/2023 Pasal 5(3), mengikuti Contoh 1 & 2
+  dokumen — premi Kesehatan perusahaan **tidak** dimasukkan,
+  didokumentasikan di §15). PPh bulanan = **TER × bruto**; Desember /
+  bulan terakhir direkonsiliasi tahunan Pasal 17 + PTKP + biaya
+  jabatan. Setiap baris payroll menyimpan **rincian snapshot**
+  (`payroll_detail`) — slip tidak berubah saat parameter berubah.
+  Halaman **slip gaji** per baris (cetak via `window.print`) +
+  ekspor CSV register, daftar PPh 21, daftar iuran BPJS.
+  **Kriteria angka (test otomatis):** TK/0 pokok Rp8 jt → PPh
+  **121.008**, bersih **7.558.992**; K/1 pokok Rp15 jt + tunjangan
+  jabatan 10% → PPh **1.164.702**, bersih **14.774.435**; Desember
+  kasus pertama → PPh **423.212**.
+- **Lembur (migrasi 009).** Pengajuan lembur dengan snapshot hitungan
+  server: upah sejam = upah sebulan / 173 (parameter); dasar upah
+  mengikuti aturan 75% Kepmenaker 102/2004; pengali hari kerja
+  1,5/2, hari libur pola 5 hari 2/3/4 & pola 6 hari 2/3/4 (semua
+  parameter). Lembur **Disetujui otomatis masuk payroll** periode itu
+  sebagai penghasilan; peringatan batas 4 jam/hari & 18 jam/minggu
+  tampil di daftar persetujuan.
+- **Kalender & cuti Indonesia (migrasi 010).** `hari_libur` ter-seed
+  **25 hari 2026** (17 nasional + 8 cuti bersama — data awal SKB yang
+  dapat diubah Admin HR/Manajer). Jenis cuti menjadi **master data**
+  (16 jenis: Tahunan 12 hari kerja, Sakit, Melahirkan 90, dst.) —
+  bukan enum hardcode. `saldo_cuti` per karyawan/tahun: pengajuan
+  melebihi saldo → **400**; persetujuan final mengonsumsi saldo
+  (idempoten); jenis cuti lama terpetakan ke master saat upgrade.
+- **Kontrak kerja (migrasi 011).** PKWT/PKWTT dengan snapshot
+  gaji/jabatan, estimasi **kompensasi PKWT = masa kerja (bulan) / 12
+  × upah sebulan** (pembagi adalah parameter), perpanjang membuat
+  baris baru tertaut, konversi PKWT→PKWTT, dashboard widget
+  **Kontrak Akan Berakhir** (H-30/H-7).
+- **Persetujuan berjenjang (migrasi 012).** `karyawan.atasan_id` +
+  alur generik cuti/lembur/perjalanan: **MENUNGGU_ATASAN →
+  MENUNGGU_HR → Disetujui** (ditolak di tingkat mana pun langsung
+  final); tanpa atasan langsung tingkat HR. Tingkat 1: akun atasan
+  tertaut atau Admin HR/Manajer; tingkat 2: Admin HR/Manajer.
+  Respons memakai `status` (kode) + `status_label` ramah.
+  **Perubahan perilaku sadar:** status akhir kini **final** — tidak
+  bisa lagi bolak-balik Disetujui↔Ditolak lewat API (test lama
+  disesuaikan dengan alasan ini, cakupan dipertahankan).
+- **Seed testing:** parameter + referensi pajak, saldo tahun berjalan,
+  libur 2026, variasi status PTKP karyawan seed, 3 kontrak contoh
+  (satu PKWT berakhir ≤ 30 hari agar pengingat terlihat), 2 lembur
+  contoh, komponen *Tunjangan Jabatan* 10% ditugaskan ke
+  Bambang/Budi. Semua seed idempoten.
+
 ## Verifikasi (VM agent, oleh koordinator)
 
+- **Ronde pengembangan Indonesia — parameter, payroll resmi, lembur,
+  kalender & cuti, kontrak, persetujuan berjenjang (2026-12-08):**
+  `cargo test` **23/23 tes integrasi + 28/28 unit hijau di MySQL
+  8.0.44 DAN di SQLite** (suite sama; 8 tes baru per modul +
+  penyesuaian alur berjenjang pada tes cuti/perjalanan/snapshot —
+  termasuk dua kriteria angka payroll & rekonsiliasi Desember
+  Rp423.212 sebagai tes otomatis). Migrasi **007–012 teruji dari DB
+  kosong (001→012) di kedua dialek** lewat suite, dan sebagai
+  **upgrade di database berpenduduk**: DB dibangun biner lama
+  (@13daf55, migrasi 001–006, 16 karyawan, 14 payroll rumus lama,
+  5 cuti) lalu dijalankan biner baru — 001–012 tercatat, karyawan &
+  total payroll lama **utuh persis** (Rp121.292.500), payroll lama
+  ter-backfill rincian penjelas, jenis cuti lama terpetakan
+  (Tahunan→TAHUNAN, Izin Sakit→SAKIT, Cuti Pribadi→LAINNYA), status
+  Menunggu → MENUNGGU_ATASAN (ber-atasan), saldo cuti lama
+  terkonsumsi satu kali. **E2E curl di MySQL 9/9 kelompok assertion**
+  (payroll Nur = Contoh 1 persis; ubah parameter Kes 1%→2% →
+  payroll periode baru berubah Kes Rp160.000/bersih Rp7.478.992 &
+  slip periode sebelumnya tidak berubah; lembur Dewi dua tingkat →
+  masuk payroll Rp192.196; cuti 13 hari kerja > saldo → 400).
+  Uji browser lokal **16/16 PASS, 0 error konsol aplikasi** (login →
+  Parameter: peringatan menyimpang tampil & ubah nilai via UI →
+  Payroll: buka slip Nur → Lembur: lencana Masuk Payroll → Kalender:
+  master cuti & libur Natal → Kontrak: lencana H-* → Cuti: pemilih
+  jenis dari master). Frontend `npm run build` lolos (20 rute).
+  Keadaan akhir: `karsa_db` di-drop & di-seed ulang murni oleh biner
+  baru (migrasi penuh 001–012, payroll 0, seed testing lengkap),
+  folder `uploads/` kosong, semua server dimatikan. Commit lokal
+  saja — **belum di-push** (menunggu perintah user).
 - **Ronde dokumen + validator semua method + error (2026-11-04):**
   `cargo test` **14/14 tes integrasi + 7/7 unit hijau di MySQL 8.0.44
   DAN di SQLite** (suite sama; tes baru: `dokumen_upload_unduh_arsip`,
@@ -253,8 +354,13 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
 - **Docker Compose belum dijalankan di VM agent** (tidak ada runtime
   kontainer terverifikasi di sini) — compose ditulis untuk laptop/VPS user,
   sekarang dengan api yang benar-benar membaca `DATABASE_URL` MySQL.
-- **PPh 21 adalah perhitungan contoh** yang disederhanakan & terdokumentasi
-  di `backend/src/services/payroll.rs`, bukan perhitungan pajak resmi (TER/DJP).
+- **PPh 21 kini perhitungan resmi berbasis TER** (PP 58/2023/PMK
+  168/2023) sejak ronde 2026-12-08 — menggantikan perhitungan contoh
+  lama. Tabel TER berasal dari transkripsi publik lampiran resmi dan
+  terverifikasi silang terhadap lapisan yang terdokumentasi di
+  proyek ini; **verifikasi konsultan pajak tetap wajib** sebelum
+  payroll produksi. Batas lain: rekonsiliasi Desember hanya memakai
+  baris payroll tahun berjalan yang tersimpan di sistem ini.
 - Google Fonts (Fraunces) gagal dimuat dari Chromium uji lokal karena egress
   sandbox VM; di jaringan normal termuat, dan fallback serif tetap terbaca.
 - Repo GitHub privat ter-push sampai migrasi 004 (`c04b406`); ronde

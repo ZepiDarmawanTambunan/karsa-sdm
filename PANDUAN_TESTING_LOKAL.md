@@ -1,0 +1,220 @@
+# PANDUAN TESTING LOKAL — KARSA SDM
+
+Panduan menjalankan KARSA SDM di laptop Anda sendiri untuk mencoba
+semua modul, termasuk modul pengembangan Indonesia (Pengaturan
+Parameter, Payroll Resmi TER, Lembur, Kalender & Cuti Indonesia,
+Kontrak Kerja, Persetujuan Berjenjang).
+
+Ada dua jalur:
+
+- **Jalur A — Docker Compose** (paling ringkas bila Docker tersedia).
+- **Jalur B — Manual** (Rust + Node + MySQL terpasang sendiri).
+  **Jalur inilah yang terverifikasi di VM agent** (migrasi, seluruh
+  test otomatis, E2E, dan uji browser dijalankan dengan cara ini).
+  Jujur dicatat: berkas `docker-compose.yml` **belum pernah
+  dijalankan di VM agent** karena di sana tidak ada runtime
+  kontainer — silakan laporkan bila ada kendala di laptop Anda.
+
+---
+
+## Jalur A — Docker Compose
+
+Prasyarat: Docker Desktop / Docker Engine + Compose v2.
+
+```bash
+cd karsa-sdm
+docker compose up --build
+```
+
+- Web: http://localhost:3000
+- API: http://localhost:8080/api
+- MySQL di port 3306 (database `karsa_db` dibuat otomatis).
+- Kredensial bawaan compose adalah **placeholder dev**
+  (`root_dev_ganti_ini`, `karsa_dev_ganti_ini`, JWT
+  `ganti-dengan-secret-acak`). Untuk pemakaian nyata, buat berkas
+  `.env` di samping `docker-compose.yml` berisi
+  `MYSQL_ROOT_PASSWORD=...`, `MYSQL_PASSWORD=...`, `JWT_SECRET=...`
+  dengan nilai acak Anda sendiri.
+- Data persisten di volume `mysql-data`; berkas unggahan dokumen di
+  volume `uploads-data`. `docker compose down` tidak menghapus data;
+  `docker compose down -v` menghapus semuanya.
+
+## Jalur B — Manual (terverifikasi)
+
+Prasyarat:
+
+- **MySQL 8** berjalan lokal (atau MariaDB 10.6+ — dialek yang sama;
+  yang terverifikasi adalah MySQL 8.0.44).
+- **Rust** (stable, via https://rustup.rs) untuk backend.
+- **Node.js 20+** untuk web.
+
+### 1. Siapkan database
+
+```sql
+CREATE DATABASE karsa_db CHARACTER SET utf8mb4;
+CREATE USER 'karsa'@'localhost' IDENTIFIED BY 'password-anda';
+GRANT ALL PRIVILEGES ON karsa_db.* TO 'karsa'@'localhost';
+```
+
+### 2. Backend (terminal 1)
+
+```bash
+cd karsa-sdm/backend
+cp .env.example .env   # lalu edit DATABASE_URL & JWT_SECRET
+cargo run
+```
+
+Isi `.env` minimal:
+
+```
+DATABASE_URL=mysql://karsa:password-anda@127.0.0.1:3306/karsa_db
+JWT_SECRET=ganti-dengan-string-acak-panjang
+PORT=8080
+```
+
+Saat pertama jalan, backend **menjalankan migrasi 001–012 secara
+otomatis** dan mengisi seed (16 karyawan contoh, parameter bawaan,
+tabel pajak, master cuti, hari libur 2026, kontrak & lembur contoh).
+API siap di http://localhost:8080/api.
+
+Opsi tanpa MySQL (dev cepat): pakai SQLite —
+`DATABASE_URL=sqlite://karsa.db?mode=rwc cargo run`.
+
+### 3. Web (terminal 2)
+
+```bash
+cd karsa-sdm/web
+npm install
+npm run build
+npm run start -- -p 3000
+```
+
+Buka http://localhost:3000. (Mode dev `npm run dev` juga bisa.)
+
+## Akun seed
+
+| Peran | Email | Sandi |
+|---|---|---|
+| Admin HR | `admin@karsa.id` | `admin123` |
+| Manajer | `manajer@karsa.id` | `manajer123` |
+| Karyawan | `karyawan@karsa.id` | `karyawan123` |
+
+**WAJIB diganti** (termasuk `JWT_SECRET`) sebelum pemakaian nyata.
+Akun baru hanya dibuat Admin HR dari halaman **Pengguna** — tidak
+ada pendaftaran mandiri.
+
+## Skenario testing yang disarankan
+
+### 1. Pengaturan Parameter (menu Parameter — khusus Admin HR)
+
+1. Buka **Parameter**: 32 parameter dalam 5 kelompok (BPJS Kesehatan,
+   BPJS Ketenagakerjaan, Pajak, Lembur, Lainnya), masing-masing
+   berlabel REGULASI/KEBIJAKAN.
+2. Ubah *BPJS Kesehatan — iuran karyawan* dari `1` menjadi `2`
+   (isi alasan, mis. "uji coba"). Baris itu kini berpenanda
+   **Menyimpang dari regulasi**.
+3. Buka **Riwayat**: versi lama (1%) dan versi baru (2%) tercatat
+   berdampingan — versi tidak pernah ditimpa.
+4. Klik **Kembalikan ke Regulasi** untuk mengembalikan ke 1%.
+5. Coba login sebagai Manajer: menu Parameter tidak tampil, dan API
+   menolak perubahan (403).
+
+### 2. Payroll resmi & slip gaji
+
+1. Buka **Payroll**, pilih periode bulan ini, klik **Generate**.
+2. Cari **Nur Hidayah** (pokok Rp8.000.000, TK/0): PPh 21 harus
+   **Rp121.008** dan gaji bersih **Rp7.558.992** (Contoh 1 dokumen
+   rancangan).
+3. Klik **Slip** pada barisnya: rincian lengkap (bruto pajak
+   Rp8.067.200 termasuk premi JKK/JKM perusahaan, tarif TER A 1,5%,
+   snapshot versi parameter). Tombol **Cetak** memakai dialog cetak
+   browser (`window.print`) — simpan sebagai PDF dari sana.
+4. **Uji snapshot**: ubah parameter seperti skenario 1 (berlaku mulai
+   bulan depan), generate payroll bulan depan — slip bulan depan
+   berubah mengikuti parameter baru, tetapi slip bulan ini **tidak
+   berubah** saat dibuka kembali.
+5. Tombol ekspor **Register / PPh 21 / BPJS** mengunduh CSV periode
+   terpilih.
+6. Komponen gaji: di halaman **Karyawan → Ubah**, seksi *Komponen
+   Gaji* — tugaskan *Tunjangan Jabatan* (10% dari pokok) ke karyawan
+   berstatus PTKP K/1 berpoko Rp15.000.000 (contoh: buat karyawan
+   baru), lalu generate: PPh **Rp1.164.702**, bersih
+   **Rp14.774.435** (Contoh 2 dokumen dengan plafon JP terbaru
+   Rp11.086.300).
+
+### 3. Lembur
+
+1. Buka **Lembur**, buat pengajuan untuk **Dewi Lestari** (dia punya
+   atasan, Budi): status awal **Menunggu Atasan**.
+2. Login sebagai Manajer (Budi) dan setujui → status menjadi
+   **Menunggu HR**. Login Admin HR dan setujui → **Disetujui**.
+3. Generate payroll bulan yang sama: upah lembur otomatis masuk
+   sebagai penghasilan Dewi dan pengajuannya berpenanda
+   *Masuk Payroll*.
+4. Hitung contoh: upah sebulan Rp8.650.000 → upah sejam tepat
+   Rp50.000; lembur hari kerja 3 jam = Rp275.000.
+
+### 4. Kalender & saldo cuti
+
+1. Buka **Kalender**: hari libur nasional + cuti bersama 2026
+   (25 hari) dan master 16 jenis cuti. Tambah hari libur khusus
+   (Admin HR/Manajer).
+2. Buka **Cuti**, ajukan *Cuti Tahunan* untuk seorang karyawan:
+   sisa saldo jenis itu tampil di formulir.
+3. Ajukan cuti tahunan **13 hari kerja** untuk karyawan bersaldo 12:
+   pengajuan **ditolak (400)** dengan pesan saldo tidak mencukupi.
+4. Setujui pengajuan 3 hari sampai final: saldo terpakai bertambah 3.
+
+### 5. Kontrak kerja
+
+1. Buka **Kontrak**: kontrak contoh Dewi berakhir ±2 minggu dari
+   seed — berpenanda **H-30**; dashboard juga menampilkan widget
+   *Kontrak Akan Berakhir*.
+2. Buat kontrak PKWT 12 bulan untuk karyawan berpoko Rp6.000.000:
+   estimasi kompensasi tampil Rp6.000.000. Klik **Selesaikan** —
+   kompensasi terhitung tersimpan.
+3. Klik **Perpanjang** pada kontrak berjalan: baris baru tertaut
+   dibuat, baris lama berstatus *Diperpanjang*.
+
+### 6. Persetujuan berjenjang (umum)
+
+- Pengajuan karyawan **tanpa atasan** langsung berstatus
+  *Menunggu HR*; **dengan atasan** mulai di *Menunggu Atasan*.
+- Status akhir (**Disetujui/Ditolak**) bersifat final — tidak bisa
+  diubah lagi lewat API.
+- Aturan lama tetap berlaku: cuti sakit > 1 hari tidak bisa disetujui
+  final sebelum lampiran Surat Dokter/Bukti Lainnya diunggah.
+
+## Menjalankan test otomatis (opsional)
+
+```bash
+cd karsa-sdm/backend
+cargo test                      # SQLite (bawaan)
+# Di MySQL (server jalan; user butuh hak membuat database karsa_test_%):
+KARSA_TEST_BACKEND=mysql \
+KARSA_TEST_MYSQL_BASE=mysql://karsa:password-anda@127.0.0.1:3306 \
+  cargo test
+# Setelah suite MySQL: DROP DATABASE untuk tiap karsa_test_% .
+```
+
+Hasil terverifikasi di VM agent (2026-12-08): **28 test unit + 23
+test integrasi lulus di SQLite dan di MySQL 8.0.44**, termasuk kedua
+kriteria angka payroll di atas dan rekonsiliasi Desember
+(PPh Rp423.212 untuk kasus Contoh 1 setahun penuh).
+
+## Catatan kejujuran
+
+- Tabel tarif TER A/B/C di-seed dari transkripsi publik Lampiran
+  PP 58/2023 dan **terverifikasi silang terhadap semua lapisan yang
+  terdokumentasi** di dokumen rancangan & file referensi regulasi
+  proyek ini. Sebelum payroll dipakai produksi, **tetap wajib
+  verifikasi konsultan pajak**.
+- Bruto pajak mengikuti Contoh 1 & 2 dokumen rancangan: hanya premi
+  **JKK/JKM perusahaan** yang menjadi penghasilan (PMK 168/2023
+  Pasal 5 ayat (3)); premi BPJS Kesehatan perusahaan tidak
+  dimasukkan — keputusan ini didokumentasikan di PENJELASAN_KODE.md.
+- Hari libur 2026 adalah **data awal** dari SKB 3 Menteri yang dapat
+  diubah Admin HR/Manajer dari halaman Kalender.
+- Perhitungan PPh Desember memakai baris payroll tahun berjalan yang
+  tersimpan di sistem ini; baris dari masa sebelum payroll resmi
+  (perhitungan contoh lama) tidak ikut direkonsiliasi.

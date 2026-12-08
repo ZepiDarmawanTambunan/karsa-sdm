@@ -728,3 +728,217 @@ pembersihan absensinya — dapat dilakukan dari UI); ekspor CSV.
 - `next build` lolos (rute `/perjalanan` terdaftar); keadaan akhir:
   `karsa_db` seed murni bermigrasi 001–006, folder uploads kosong,
   semua server dimatikan.
+
+## 15. Pengembangan Indonesia: parameter, payroll resmi, lembur, kalender & cuti, kontrak, persetujuan berjenjang (migrasi 007–012)
+
+Ronde ini menerapkan dokumen `RANCANGAN_KARSA_INDONESIA.md` (Bab
+3–7 & 11) secara penuh. Pola arsitektur tidak berubah: Handler →
+Service → Repository (SeaORM hanya di Repository) → sqlx; migrasi
+berversi eksplisit per dialek (MySQL + SQLite), tanpa auto-sync.
+
+### A. Pengaturan Parameter (migrasi 007)
+
+- Tabel `parameter_sistem` adalah **deret versi**: satu baris per
+  (kunci, berlaku_mulai). `PUT /parameter/:kunci` (Admin HR saja)
+  membuat baris versi BARU — tidak pernah menimpa — lengkap dengan
+  `diubah_oleh_id` + snapshot nama pengubah dan `alasan` wajib.
+  Validasi: nilai harus numerik untuk satuan angka dan di dalam
+  rentang `min_sah..maks_sah` bawaan kunci; kunci JKK kelas harus
+  bulat 1–5. `GET /parameter` mengembalikan versi yang sedang
+  berlaku per kunci + penanda `menyimpang_regulasi` (nilai aktif ≠
+  `nilai_regulasi`); `GET /parameter/riwayat?kunci=` (kunci opsional)
+  seluruh riwayat; `GET /parameter/referensi` tabel pajak.
+- 32 kunci bawaan di-seed dari kode (`services/seed_referensi.rs`,
+  idempoten) dengan `berlaku_mulai = 2024-01-01` — termasuk plafon
+  JP **11.086.300** sebagai nilai perusahaan saat ini (angka
+  terkonfirmasi berlaku 1 Maret 2026; dicatat apa adanya agar
+  periode lama tetap terhitung dengan parameter yang sama).
+- Perhitungan membaca versi yang berlaku pada **tanggal periode**
+  (`services/parameter.rs::baris_efektif`) — mengubah parameter hari
+  ini tidak mengubah perhitungan periode lampau yang sudah
+  tersimpan, dan generate periode lampau memakai versi zamannya.
+- Tabel referensi sebagai DATA: `ref_ptkp` (8 status → nilai PTKP +
+  kategori TER), `ref_tarif_pasal17` (5 lapisan), `ref_tarif_ter`
+  (125 lapisan: A 44, B 40, C 41). Tabel TER di-encode dari
+  transkripsi publik Lampiran PP 58/2023 dan **terverifikasi silang
+  100% terhadap 13 lapisan jangkar** yang terdokumentasi di dokumen
+  rancangan + `REFERENSI_ANGKA_REGULASI.md` (mis. A 7.500.001–
+  8.550.000 → 1,5%; B 16.400.001–18.450.000 → 7%). Kejujuran:
+  lampiran tidak dibaca dari PDF resmi pajak.go.id secara langsung;
+  verifikasi konsultan pajak tetap wajib sebelum produksi.
+
+### B. Payroll resmi (migrasi 008)
+
+- `services/payroll.rs` berisi mesin murni `hitung_payroll_bulanan`
+  (tanpa IO, ter-unit-test dengan kriteria dokumen) + orkestrasi
+  `generate_payroll` dua fase (hitung semua baris dulu, simpan
+  sesudahnya — satu karyawan gagal tidak menggugurkan yang lain...
+  sebaliknya: kegagalan hitung membatalkan seluruh generate sebelum
+  ada baris tersimpan).
+- Definisi komponen di `komponen_gaji` (jenis PENGHASILAN/POTONGAN;
+  basis NOMINAL/PERSEN_POKOK/PERSEN_BRUTO/MANUAL/OTOMATIS; penanda
+  kena_pajak/masuk_dasar_bpjs/tetap) dan penugasan per karyawan di
+  `karyawan_komponen` (override persen/nominal; upsert per pasangan).
+  Definisi & penugasan **dinonaktifkan, bukan dihapus** (DELETE 405).
+- Rumus (Bab 4): dasar BPJS = pokok + komponen tetap berpenanda
+  dasar_bpjs, terplafon per program (Kes 12 jt parameter; JP plafon
+  parameter; JHT/JKK/JKM tanpa plafon). **Bruto pajak** = pokok +
+  penghasilan kena pajak + premi **JKK + JKM perusahaan saja**.
+  Keputusan terdokumentasi: premi BPJS Kesehatan perusahaan TIDAK
+  menjadi penghasilan di sini, karena kedua contoh dokumen
+  (bruto 8.067.200 & 16.638.600) hanya memuat JKK/JKM dan kutipan
+  Pasal 5 ayat (3) PMK 168/2023 di file referensi hanya menyebut
+  keduanya — ditandai untuk verifikasi konsultan pajak.
+- PPh bulanan = TER(kategori dari status PTKP) × bruto. Bulan
+  terakhir (Desember, atau `paksa_bulan_terakhir`): rekonsiliasi
+  tahunan — bruto setahun dari baris tersimpan tahun itu, biaya
+  jabatan 5% terplafon tahunan, pengurang JHT+JP karyawan, PTKP,
+  Pasal 17 progresif, PKP dibulatkan ke bawah ke ribuan; PPh bulan
+  terakhir = tahunan − terbayar Jan–Nov (lantai 0). Keterbatasan
+  jujur: baris payroll pra-008 (rumus contoh lama, bruto_pajak 0)
+  tidak ikut direkonsiliasi secara bermakna.
+- Setiap baris menyimpan `payroll_detail` (PENGHASILAN/POTONGAN/
+  BEBAN_PERUSAHAAN/INFO) + snapshot `versi_parameter` (JSON nilai
+  parameter terpakai) + status PTKP/kategori/tarif TER snapshot.
+  Kolom agregat lama (tunjangan, bpjs_kesehatan,
+  bpjs_ketenagakerjaan, pph21, gaji_bersih) tetap diisi dari rincian
+  agar halaman & ekspor lama tetap berjalan. Slip gaji =
+  `GET /payroll/:id` + halaman `/payroll/[id]` (cetak
+  `window.print`, CSS print lokal). Ekspor CSV: `/payroll/ekspor`
+  (register), `/payroll/ekspor-pph`, `/payroll/ekspor-bpjs`.
+- Generate melewati baris yang sudah ada per (karyawan, periode)
+  — termasuk yang Terbayar — dan **tidak ada** endpoint hapus/
+  generate ulang payroll.
+
+### C. Lembur (migrasi 009)
+
+- `lembur` + `lembur_segm` (segmen pengali per baris). Hitungan
+  murni di `services/lembur.rs`: upah sejam = dasar / pembagi
+  parameter (173); dasar mengikuti Kepmenaker 102/2004 — pokok +
+  tunjangan tetap, kecuali bila komponen tetap < `dasar_min_persen`
+  (75) % dari keseluruhan upah maka 75% × total upah.
+  HARI_KERJA: 1 jam × pengali_1 (1,5), sisanya × pengali_2 (2).
+  HARI_LIBUR: pola 6_HARI → 7×2 + 1×3 + sisanya ×4; pola 5_HARI →
+  8×2 + 1×3 + sisanya ×4. Pola ditentukan dari roster tanggal itu,
+  else pola TETAP aktif (mengandung Sabtu → 6_HARI), else 5_HARI.
+- Semua angka hitungan (dasar, upah sejam, total, segmen) adalah
+  **snapshot** saat pengajuan; saat persetujuan final Admin HR/
+  Manajer dapat mengirim `jam_realisasi` untuk menghitung ulang
+  dengan dasar snapshot yang sama.
+- Peringatan batas (4 jam/hari, 18 jam/minggu — parameter) dihitung
+  saat baca untuk baris yang masih menunggu; tidak memblokir.
+- Generate payroll otomatis memasukkan lembur Disetujui pada
+  periode tanggalnya (`masuk_payroll`, `payroll_id` terisi) sebagai
+  baris detail "Upah Lembur" kena pajak, tidak masuk dasar BPJS.
+
+### D. Kalender & cuti (migrasi 010)
+
+- `hari_libur` (NASIONAL/CUTI_BERSAMA/KHUSUS, nonaktif bukan hapus;
+  tanggal unik → duplikat 409). Seed 25 hari 2026 dari SKB di file
+  referensi proyek — data awal yang dapat diubah Admin HR/Manajer.
+- `jenis_cuti` master data 16 jenis dengan `kuota_hari` (NULL =
+  tanpa kuota), `satuan_kuota` HARI_KERJA/KALENDER, `berbayar`,
+  `butuh_lampiran` + kategori lampiran, `khusus_gender` (saat ini
+  hanya DATA — karyawan tidak memiliki kolom gender, jadi belum
+  ditegakkan; tercatat jujur), `pengurang_kuota_tahunan` (jenis
+  khusus UU yang memotong kuota tahunan — konsumsi dicatat di baris
+  saldo TAHUNAN juga).
+- Jumlah hari pengajuan dihitung server menurut satuan jenis:
+  HARI_KERJA mengecualikan Sabtu/Minggu + hari libur aktif;
+  KALENDER inklusif kalender.
+- `saldo_cuti` (kuota_awal + dibawa − terpakai = sisa terhitung):
+  dibuat malas (lazy) saat pengajuan/akses pertama per tahun.
+  Pemeriksaan saldo saat pengajuan memperhitungkan hari yang
+  **dipesan** pengajuan menunggu lain (anti overbooking); konsumsi
+  resmi hanya saat **persetujuan final**, idempoten via penanda
+  `saldo_dikonsumsi` (penolakan/pembatalan sebelum final tidak
+  mengubah saldo; pembatalan sesudah final tidak mengembalikan —
+  status akhir final, lihat §F).
+- Pencocokan master untuk klien lama: `jenis_cuti_id` eksplisit,
+  atau teks jenis dicocokkan nama persis → kode persis → nama master
+  mengandung teks ("Sakit" → "Cuti Sakit"). Tanpa padanan: jenis
+  bebas tanpa kuota (perilaku lama).
+- Aturan lampiran sakit > 1 hari kini diperiksa pada **persetujuan
+  final** (bukan saat pengajuan), memakai master bila tertaut
+  (butuh_lampiran) atau pola teks lama ("sakit") bila tidak.
+
+### E. Kontrak kerja (migrasi 011)
+
+- `kontrak`: jenis PKWT/PKWTT, nomor, tanggal mulai/selesai (PKWT
+  wajib selesai; PKWTT boleh kosong), masa percobaan (hanya PKWTT,
+  maks 3 bulan → 400 bila dilanggar), snapshot gaji pokok/jabatan/
+  divisi/nama saat dibuat, `kontrak_sebelumnya_id` untuk rantai
+  perpanjangan/konversi, `kompensasi_snapshot` saat berakhir.
+- Kompensasi PKWT = masa kerja (bulan, inklusif bulan berjalan) /
+  pembagi parameter (`pkwt.kompensasi.pembagi`, bawaan 12) × upah
+  sebulan snapshot. Estimasi dihitung live pada respons
+  (`estimasi_kompensasi`) untuk kontrak berjalan; nilai final
+  dibekukan saat status Berakhir/Dikonversi.
+- Perpanjang: input `{tanggal_selesai_baru, nomor_kontrak_baru?}` —
+  kontrak baru mulai sehari setelah kontrak lama selesai, nomor
+  bawaan nomor lama + "-P"; kontrak lama → Diperpanjang.
+  Dikonversi membuat baris PKWTT tertaut (kompensasi PKWT lama
+  tetap terhitung). `GET /kontrak/segera-berakhir` (≤ 30 hari,
+  hanya Berjalan) mengisi widget dashboard `kontrak_segera_berakhir`.
+
+### F. Persetujuan berjenjang (migrasi 012)
+
+- `services/persetujuan.rs` adalah satu-satunya sumber kebenaran
+  alur untuk cuti, lembur, perjalanan: status tersimpan
+  `MENUNGGU_ATASAN`/`MENUNGGU_HR`/`Disetujui`/`Ditolak`/`Dibatalkan`;
+  klien mengirim AKSI (`Disetujui`/`Ditolak`/`Dibatalkan`); respons
+  memuat `status` + `status_label` ("Menunggu Atasan", dst.).
+  Status lama "Menunggu" dinormalisasi saat baca.
+- Yang boleh memproses tingkat 1: akun yang tertaut ke karyawan
+  atasan pengaju, atau Admin HR/Manajer; tingkat 2: Admin HR &
+  Manajer; pembatalan: pemilik pengajuan (akun tertaut) atau Admin
+  HR/Manajer. Peran Karyawan non-atasan selalu 403.
+- **Status akhir bersifat FINAL**: aksi apa pun pada baris
+  Disetujui/Ditolak/Dibatalkan → 400. Ini perubahan perilaku sadar
+  dari ronde sebelumnya (dulu perjalanan bisa bolak-balik
+  Disetujui↔Ditolak dengan sinkronisasi absensi dua arah). Fungsi
+  repository `bersihkan_absensi_dinas` dipertahankan untuk koreksi
+  data warisan, tetapi tidak lagi terjangkau alur API baru;
+  sinkronisasi absensi Dinas kini hanya terjadi pada persetujuan
+  FINAL perjalanan. Test lama disesuaikan pada titik ini dengan
+  alasan terdokumentasi di README & test itu sendiri.
+- Migrasi data: 012 (SQL) mengubah Menunggu → MENUNGGU_HR; langkah
+  data satu kali di `seed_referensi` (penanda `status_berjenjang_v1`
+  di tabel `penanda_migrasi_data`) menaikkan baris yang karyawannya
+  memiliki atasan menjadi MENUNGGU_ATASAN, memetakan jenis cuti
+  lama ke master, dan mengonsumsi saldo untuk cuti lama yang sudah
+  Disetujui — semuanya idempoten & berpenanda.
+- Dashboard: antrean persetujuan = jumlah cuti + perjalanan +
+  lembur berstatus menunggu (kedua tingkat), masing-masing item
+  membawa label tingkatnya.
+
+### G. Seed referensi & contoh (`services/seed_referensi.rs`)
+
+Berjalan setiap start setelah seed dasar, seluruhnya idempoten:
+parameter bawaan, tabel PTKP/Pasal 17/TER, 16 jenis cuti, 25 hari
+libur 2026, pemetaan data lama (berpenanda), dan data contoh —
+atasan antar karyawan seed, variasi status PTKP (Nur Hidayah TK/0
+berpoko tepat Rp8 jt sehingga payroll-nya mereproduksi Contoh 1
+dokumen), saldo TAHUNAN tahun berjalan, komponen "Tunjangan
+Jabatan" 10% PERSEN_POKOK ditugaskan ke Bambang & Budi, 3 kontrak
+contoh (PKWT Dewi berakhir ±2 minggu dari tanggal seed agar widget
+pengingat terlihat), 2 lembur contoh (1 Disetujui, 1 menunggu).
+
+### H. Verifikasi ronde ini (2026-12-08)
+
+- `cargo test`: **unit 28/28** (baru: mesin payroll Contoh 1/2/
+  Desember, tarif TER, lembur jangkar dokumen, kalender/saldo,
+  kontrak kompensasi, persetujuan) dan **integrasi 23/23** — hijau
+  di **SQLite DAN MySQL 8.0.44**; database `karsa_test_%`
+  dibersihkan sesudahnya.
+- Migrasi 007–012: dari **DB kosong** (001→012, kedua dialek, lewat
+  suite) dan **upgrade DB berpenduduk** binaan biner lama (lihat
+  README untuk angka persisnya: data lama utuh, pemetaan jenis &
+  status terbukti via SQL + API).
+- **E2E curl MySQL 9/9** kelompok assertion & **uji browser lokal
+  16/16 PASS, 0 error konsol aplikasi** (rincian di README).
+- `next build` lolos (20 rute, termasuk `/parameter`, `/lembur`,
+  `/kalender`, `/kontrak`, `/payroll/[id]`).
+- Keadaan akhir: `karsa_db` di-seed ulang murni oleh biner baru
+  (001–012, payroll 0), uploads kosong, server dimatikan, commit
+  lokal tanpa push.
