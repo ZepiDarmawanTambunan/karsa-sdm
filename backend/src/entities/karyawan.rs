@@ -14,6 +14,18 @@ pub struct Model {
     pub status: String,
     pub tanggal_masuk: String,
     pub gaji_pokok: i64,
+    // Kolom payroll resmi (migrasi 008): status PTKP menentukan
+    // kategori TER & nilai PTKP tahunan; kelas_risiko_jkk NULL berarti
+    // mengikuti kelas JKK terpilih perusahaan (parameter).
+    pub status_ptkp: String,
+    pub npwp: Option<String>,
+    pub kelas_risiko_jkk: Option<i32>,
+    pub ikut_bpjs_kes: bool,
+    pub ikut_bpjs_tk: bool,
+    pub nama_bank: Option<String>,
+    pub rekening_bank: Option<String>,
+    // Atasan langsung (migrasi 012) untuk persetujuan berjenjang.
+    pub atasan_id: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

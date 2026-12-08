@@ -23,14 +23,14 @@ impl PerjalananRepository {
     /// jabatan karyawan saat pengajuan dibuat (migrasi 006) dan
     /// total_biaya yang sudah dihitung Service.
     #[allow(clippy::too_many_arguments)]
-    pub async fn create(&self, karyawan_id: i32, tujuan: &str, keperluan: &str, berangkat: &str, kembali: &str, biaya_transport: i64, biaya_penginapan: i64, uang_harian: i64, total_biaya: i64, nama_snapshot: &str, divisi_snapshot: &str, jabatan_snapshot: &str, dibuat_pada: &str) -> Result<perjalanan_dinas::Model, DbErr> {
+    pub async fn create(&self, karyawan_id: i32, tujuan: &str, keperluan: &str, berangkat: &str, kembali: &str, biaya_transport: i64, biaya_penginapan: i64, uang_harian: i64, total_biaya: i64, nama_snapshot: &str, divisi_snapshot: &str, jabatan_snapshot: &str, dibuat_pada: &str, status_awal: &str) -> Result<perjalanan_dinas::Model, DbErr> {
         perjalanan_dinas::ActiveModel {
             karyawan_id: Set(karyawan_id), tujuan: Set(tujuan.to_string()),
             keperluan: Set(keperluan.to_string()),
             tanggal_berangkat: Set(berangkat.to_string()), tanggal_kembali: Set(kembali.to_string()),
             biaya_transport: Set(biaya_transport), biaya_penginapan: Set(biaya_penginapan),
             uang_harian: Set(uang_harian), total_biaya: Set(total_biaya),
-            status: Set("Menunggu".to_string()),
+            status: Set(status_awal.to_string()),
             nama_snapshot: Set(Some(nama_snapshot.to_string())),
             divisi_snapshot: Set(Some(divisi_snapshot.to_string())),
             jabatan_snapshot: Set(Some(jabatan_snapshot.to_string())),
@@ -54,5 +54,11 @@ impl PerjalananRepository {
         let mut a: perjalanan_dinas::ActiveModel = m.into();
         a.status = Set(status.to_string());
         Ok(Some(a.update(&self.db).await?))
+    }
+    /// Jumlah pengajuan yang masih menunggu di tingkat mana pun.
+    pub async fn count_menunggu(&self) -> Result<u64, DbErr> {
+        perjalanan_dinas::Entity::find()
+            .filter(perjalanan_dinas::Column::Status.is_in(["MENUNGGU_ATASAN", "MENUNGGU_HR", "Menunggu"]))
+            .count(&self.db).await
     }
 }

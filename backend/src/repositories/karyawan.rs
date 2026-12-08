@@ -48,7 +48,14 @@ impl KaryawanRepository {
             nama: Set(i.nama.clone()), email: Set(i.email.clone()), telepon: Set(i.telepon.clone().unwrap_or_default()),
             divisi: Set(i.divisi.clone()), jabatan: Set(i.jabatan.clone()),
             status: Set(i.status.clone().unwrap_or_else(|| "Aktif".to_string())),
-            tanggal_masuk: Set(i.tanggal_masuk.clone()), gaji_pokok: Set(i.gaji_pokok), ..Default::default()
+            tanggal_masuk: Set(i.tanggal_masuk.clone()), gaji_pokok: Set(i.gaji_pokok),
+            status_ptkp: Set(i.status_ptkp.clone().unwrap_or_else(|| "TK/0".to_string())),
+            npwp: Set(i.npwp.clone()), kelas_risiko_jkk: Set(i.kelas_risiko_jkk),
+            ikut_bpjs_kes: Set(i.ikut_bpjs_kes.unwrap_or(true)),
+            ikut_bpjs_tk: Set(i.ikut_bpjs_tk.unwrap_or(true)),
+            nama_bank: Set(i.nama_bank.clone()), rekening_bank: Set(i.rekening_bank.clone()),
+            atasan_id: Set(i.atasan_id),
+            ..Default::default()
         }.insert(&self.db).await
     }
     pub async fn update(&self, id: i32, i: &KaryawanInput) -> Result<Option<karyawan::Model>, DbErr> {
@@ -59,7 +66,32 @@ impl KaryawanRepository {
         a.divisi = Set(i.divisi.clone()); a.jabatan = Set(i.jabatan.clone());
         if let Some(s) = &i.status { a.status = Set(s.clone()); }
         a.tanggal_masuk = Set(i.tanggal_masuk.clone()); a.gaji_pokok = Set(i.gaji_pokok);
+        // Kolom baru: PUT mengganti nilai (null = kosongkan), kecuali
+        // status_ptkp yang kosong berarti kembali ke bawaan TK/0.
+        a.status_ptkp = Set(i.status_ptkp.clone().unwrap_or_else(|| "TK/0".to_string()));
+        a.npwp = Set(i.npwp.clone()); a.kelas_risiko_jkk = Set(i.kelas_risiko_jkk);
+        a.ikut_bpjs_kes = Set(i.ikut_bpjs_kes.unwrap_or(true));
+        a.ikut_bpjs_tk = Set(i.ikut_bpjs_tk.unwrap_or(true));
+        a.nama_bank = Set(i.nama_bank.clone()); a.rekening_bank = Set(i.rekening_bank.clone());
+        a.atasan_id = Set(i.atasan_id);
         Ok(Some(a.update(&self.db).await?))
+    }
+    /// Tetapkan atasan langsung (dipakai seed data contoh; jalur
+    /// pemakaian normal adalah form karyawan).
+    pub async fn set_atasan(&self, id: i32, atasan_id: Option<i32>) -> Result<(), DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(()) };
+        let mut a: karyawan::ActiveModel = m.into();
+        a.atasan_id = Set(atasan_id);
+        a.update(&self.db).await?;
+        Ok(())
+    }
+    /// Tetapkan status PTKP (dipakai seed data contoh).
+    pub async fn set_status_ptkp(&self, id: i32, status_ptkp: &str) -> Result<(), DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(()) };
+        let mut a: karyawan::ActiveModel = m.into();
+        a.status_ptkp = Set(status_ptkp.to_string());
+        a.update(&self.db).await?;
+        Ok(())
     }
     /// Ubah status karyawan (Aktif/Cuti/Nonaktif). Inilah pengganti fitur
     /// hapus: karyawan yang berelasi TIDAK dihapus — dinonaktifkan —

@@ -15,6 +15,13 @@ pub struct Model {
     // Snapshot nama/divisi karyawan saat pengajuan dibuat (migrasi 002).
     pub nama_snapshot: Option<String>,
     pub divisi_snapshot: Option<String>,
+    // Master jenis cuti (migrasi 010): id referensi + jumlah hari
+    // kerja terhitung saat pengajuan; kolom jenis di atas tetap teks
+    // snapshot. saldo_dikonsumsi menandai saldo sudah ditambah ke
+    // terpakai (idempotent — efek samping persetujuan final).
+    pub jenis_cuti_id: Option<i32>,
+    pub jumlah_hari: Option<f64>,
+    pub saldo_dikonsumsi: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

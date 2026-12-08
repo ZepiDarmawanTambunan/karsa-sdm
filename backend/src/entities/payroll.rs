@@ -20,6 +20,16 @@ pub struct Model {
     pub nama_snapshot: Option<String>,
     pub divisi_snapshot: Option<String>,
     pub jabatan_snapshot: Option<String>,
+    // Kolom payroll resmi (migrasi 008): bruto pajak & total beban
+    // perusahaan + snapshot konteks perhitungan (PTKP, kategori &
+    // tarif TER, versi parameter) agar slip lama tidak berubah.
+    pub bruto_pajak: i64,
+    pub total_beban_perusahaan: i64,
+    pub status_ptkp_snapshot: Option<String>,
+    pub kategori_ter_snapshot: Option<String>,
+    pub tarif_ter_snapshot: Option<f64>,
+    pub bulan_terakhir: bool,
+    pub versi_parameter_snapshot: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
