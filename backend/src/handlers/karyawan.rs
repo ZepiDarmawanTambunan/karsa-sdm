@@ -21,6 +21,19 @@ pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<S
     let repo = KaryawanRepository::new(st.db.clone());
     repo.find_by_id(id).await?.map(Json).ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))
 }
+/// Atasan langsung (migrasi 012): bila diisi harus karyawan yang
+/// ada (404) dan bukan diri sendiri (400).
+async fn cek_atasan(st: &AppState, atasan_id: Option<i32>, diri_sendiri: Option<i32>) -> AppResult<()> {
+    if let Some(a) = atasan_id {
+        if diri_sendiri == Some(a) {
+            return Err(AppError::bad("karyawan tidak dapat menjadi atasan bagi dirinya sendiri"));
+        }
+        KaryawanRepository::new(st.db.clone()).find_by_id(a).await?
+            .ok_or_else(|| AppError::not_found("karyawan atasan tidak ditemukan"))?;
+    }
+    Ok(())
+}
+
 pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
     // Validator lapisan Service berjalan SEBELUM Repository disentuh.
     validasi::validasi_karyawan(&body)?;
@@ -29,6 +42,7 @@ pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): V
     if repo.find_by_email(&body.email).await?.is_some() {
         return Err(validasi::error_email_duplikat());
     }
+    cek_atasan(&st, body.atasan_id, None).await?;
     Ok(Json(repo.create(&body).await?))
 }
 pub async fn update(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
@@ -38,6 +52,7 @@ pub async fn update(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<St
     if let Some(lain) = repo.find_by_email(&body.email).await? {
         if lain.id != id { return Err(validasi::error_email_duplikat()); }
     }
+    cek_atasan(&st, body.atasan_id, Some(id)).await?;
     repo.update(id, &body).await?.map(Json).ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))
 }
 /// Daftar divisi DINAMIS dari database (distinct kolom divisi karyawan).

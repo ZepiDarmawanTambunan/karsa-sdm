@@ -21,8 +21,22 @@ use chrono::NaiveDate;
 pub const PERAN: [&str; 3] = ["Admin HR", "Manajer", "Karyawan"];
 pub const TIPE_JAM_KERJA: [&str; 2] = ["TETAP", "SHIFT"];
 pub const STATUS_KARYAWAN: [&str; 3] = ["Aktif", "Cuti", "Nonaktif"];
-pub const STATUS_CUTI: [&str; 3] = ["Menunggu", "Disetujui", "Ditolak"];
-pub const STATUS_PERJALANAN: [&str; 3] = ["Menunggu", "Disetujui", "Ditolak"];
+// Status TERSIMPAN pengajuan sejak persetujuan berjenjang (migrasi
+// 012): dua status menunggu berkode + status akhir yang sama seperti
+// sebelumnya. "Menunggu" adalah nilai lama pra-migrasi (toleransi
+// baca; migrasi 012 memetakan semuanya). Klien tidak pernah mengirim
+// status tersimpan — klien mengirim AKSI (AKSI_PENGAJUAN).
+pub const STATUS_CUTI: [&str; 6] = ["MENUNGGU_ATASAN", "MENUNGGU_HR", "Disetujui", "Ditolak", "Dibatalkan", "Menunggu"];
+pub const STATUS_PERJALANAN: [&str; 6] = ["MENUNGGU_ATASAN", "MENUNGGU_HR", "Disetujui", "Ditolak", "Dibatalkan", "Menunggu"];
+pub const STATUS_LEMBUR: [&str; 5] = ["MENUNGGU_ATASAN", "MENUNGGU_HR", "Disetujui", "Ditolak", "Dibatalkan"];
+pub const AKSI_PENGAJUAN: [&str; 3] = ["Disetujui", "Ditolak", "Dibatalkan"];
+pub const STATUS_PTKP: [&str; 8] = ["TK/0", "TK/1", "TK/2", "TK/3", "K/0", "K/1", "K/2", "K/3"];
+pub const JENIS_LEMBUR: [&str; 2] = ["HARI_KERJA", "HARI_LIBUR"];
+pub const JENIS_HARI_LIBUR: [&str; 3] = ["NASIONAL", "CUTI_BERSAMA", "KHUSUS"];
+pub const JENIS_KONTRAK: [&str; 2] = ["PKWT", "PKWTT"];
+pub const STATUS_KONTRAK: [&str; 4] = ["Berjalan", "Berakhir", "Diperpanjang", "Dikonversi"];
+pub const JENIS_KOMPONEN: [&str; 2] = ["PENGHASILAN", "POTONGAN"];
+pub const BASIS_KOMPONEN: [&str; 5] = ["NOMINAL", "PERSEN_POKOK", "PERSEN_BRUTO", "MANUAL", "OTOMATIS"];
 pub const STATUS_PAYROLL: [&str; 2] = ["Proses", "Terbayar"];
 pub const STATUS_LOWONGAN: [&str; 2] = ["Aktif", "Ditutup"];
 pub const TAHAP_KANDIDAT: [&str; 6] = ["Melamar", "Screening", "Wawancara", "Offering", "Diterima", "Ditolak"];
@@ -164,6 +178,137 @@ pub fn validasi_karyawan(i: &KaryawanInput) -> AppResult<()> {
     validasi_tanggal(&i.tanggal_masuk, "tanggal_masuk")?;
     if i.gaji_pokok <= 0 { return Err(AppError::bad("gaji_pokok harus lebih besar dari 0")); }
     if let Some(s) = &i.status { validasi_enum(s, "status", &STATUS_KARYAWAN)?; }
+    // Kolom payroll resmi (migrasi 008) & atasan (migrasi 012).
+    if let Some(s) = &i.status_ptkp { validasi_enum(s, "status_ptkp", &STATUS_PTKP)?; }
+    if let Some(n) = &i.npwp { maks(n, "npwp", 32)?; }
+    if let Some(k) = i.kelas_risiko_jkk {
+        if !(1..=5).contains(&k) { return Err(AppError::bad("kelas_risiko_jkk harus 1-5 (kelas risiko JKK)")); }
+    }
+    if let Some(b) = &i.nama_bank { maks(b, "nama_bank", 100)?; }
+    if let Some(r) = &i.rekening_bank { maks(r, "rekening_bank", 32)?; }
+    if let Some(a) = i.atasan_id { validasi_id(a, "atasan_id")?; }
+    Ok(())
+}
+
+pub fn validasi_status_ptkp(s: &str) -> AppResult<()> { validasi_enum(s, "status_ptkp", &STATUS_PTKP) }
+pub fn validasi_status_lembur(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_LEMBUR) }
+pub fn validasi_status_kontrak(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_KONTRAK) }
+pub fn validasi_jenis_kontrak(s: &str) -> AppResult<()> { validasi_enum(s, "jenis", &JENIS_KONTRAK) }
+pub fn validasi_aksi_pengajuan(s: &str) -> AppResult<()> { validasi_enum(s, "status", &AKSI_PENGAJUAN) }
+
+/// Ubah parameter (PUT /parameter/:kunci): nilai wajib berupa angka
+/// (persen/rupiah/kelas/pengali), alasan perubahan WAJIB dicatat,
+/// berlaku_mulai bila diisi harus tanggal sah.
+pub fn validasi_parameter_update(nilai: &str, berlaku_mulai: &Option<String>, alasan: &str) -> AppResult<f64> {
+    wajib(nilai, "nilai")?;
+    let v: f64 = nilai.trim().parse()
+        .map_err(|_| AppError::bad("nilai parameter harus berupa angka"))?;
+    if !v.is_finite() { return Err(AppError::bad("nilai parameter harus berupa angka")); }
+    wajib_maks(alasan, "alasan", 255)?;
+    if let Some(b) = berlaku_mulai { validasi_tanggal(b, "berlaku_mulai")?; }
+    Ok(v)
+}
+
+/// Definisi komponen gaji: nama wajib; jenis & basis enum; nilai
+/// bawaan sesuai basis (NOMINAL memakai nominal, PERSEN_* memakai
+/// persen, MANUAL/OTOMATIS boleh tanpa nilai bawaan).
+pub fn validasi_komponen(i: &crate::models::KomponenGajiInput) -> AppResult<()> {
+    wajib_maks(&i.nama, "nama", 150)?;
+    validasi_enum(&i.jenis, "jenis", &JENIS_KOMPONEN)?;
+    validasi_enum(&i.basis, "basis", &BASIS_KOMPONEN)?;
+    if let Some(p) = i.nilai_persen {
+        if !(0.0..=1000.0).contains(&p) { return Err(AppError::bad("nilai_persen harus dalam rentang 0-1000")); }
+    }
+    if let Some(n) = i.nilai_nominal {
+        if n < 0 { return Err(AppError::bad("nilai_nominal tidak boleh negatif")); }
+    }
+    match i.basis.as_str() {
+        "NOMINAL" if i.nilai_nominal.is_none() => {
+            return Err(AppError::bad("komponen berbasis NOMINAL wajib punya nilai_nominal"));
+        }
+        "PERSEN_POKOK" | "PERSEN_BRUTO" if i.nilai_persen.is_none() => {
+            return Err(AppError::bad("komponen berbasis persen wajib punya nilai_persen"));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Penugasan komponen: override bila diisi harus dalam rentang wajar.
+pub fn validasi_penugasan(i: &crate::models::PenugasanKomponenInput) -> AppResult<()> {
+    validasi_id(i.komponen_id, "komponen_id")?;
+    if let Some(p) = i.nilai_persen_override {
+        if !(0.0..=1000.0).contains(&p) { return Err(AppError::bad("nilai_persen_override harus dalam rentang 0-1000")); }
+    }
+    if let Some(n) = i.nilai_nominal_override {
+        if n < 0 { return Err(AppError::bad("nilai_nominal_override tidak boleh negatif")); }
+    }
+    Ok(())
+}
+
+/// Pengajuan lembur: tanggal & jam sah; jam selesai tidak boleh sama
+/// dengan jam mulai (durasi 0); jenis enum. Durasi lintas tengah
+/// malam sah (jam selesai lebih kecil = lewat tengah malam).
+pub fn validasi_lembur(i: &crate::models::LemburInput) -> AppResult<()> {
+    validasi_id(i.karyawan_id, "karyawan_id")?;
+    validasi_tanggal(&i.tanggal, "tanggal")?;
+    validasi_jam(&i.jam_mulai, "jam_mulai")?;
+    validasi_jam(&i.jam_selesai, "jam_selesai")?;
+    if i.jam_mulai.trim() == i.jam_selesai.trim() {
+        return Err(AppError::bad("jam_selesai tidak boleh sama dengan jam_mulai (durasi lembur 0)"));
+    }
+    validasi_enum(&i.jenis, "jenis", &JENIS_LEMBUR)?;
+    if let Some(a) = &i.alasan { maks(a, "alasan", 255)?; }
+    Ok(())
+}
+
+/// Jam realisasi lembur yang dikonfirmasi penyetuju: > 0 dan <= 24.
+pub fn validasi_jam_realisasi(jam: f64) -> AppResult<()> {
+    if !(jam > 0.0 && jam <= 24.0) {
+        return Err(AppError::bad("jam_realisasi harus lebih besar dari 0 dan maksimal 24 jam"));
+    }
+    Ok(())
+}
+
+/// Hari libur kalender: tanggal sah, nama wajib, jenis enum.
+pub fn validasi_hari_libur(i: &crate::models::HariLiburInput) -> AppResult<()> {
+    validasi_tanggal(&i.tanggal, "tanggal")?;
+    wajib_maks(&i.nama, "nama", 200)?;
+    validasi_enum(&i.jenis, "jenis", &JENIS_HARI_LIBUR)?;
+    if let Some(s) = &i.sumber { maks(s, "sumber", 255)?; }
+    Ok(())
+}
+
+/// Kontrak kerja: jenis enum; nomor wajib; PKWT WAJIB tanggal
+/// selesai (kontrak waktu tertentu); PKWTT tanggal selesai opsional;
+/// masa percobaan hanya PKWTT dan maksimal 3 bulan (UU
+/// Ketenagakerjaan — lebih dari itu tidak sah, jadi ditolak 400).
+pub fn validasi_kontrak(i: &crate::models::KontrakInput) -> AppResult<()> {
+    validasi_id(i.karyawan_id, "karyawan_id")?;
+    validasi_enum(&i.jenis, "jenis", &JENIS_KONTRAK)?;
+    wajib_maks(&i.nomor_kontrak, "nomor_kontrak", 64)?;
+    let mulai = validasi_tanggal(&i.tanggal_mulai, "tanggal_mulai")?;
+    match (&i.tanggal_selesai, i.jenis.as_str()) {
+        (Some(s), _) => {
+            let selesai = validasi_tanggal(s, "tanggal_selesai")?;
+            if selesai < mulai {
+                return Err(AppError::bad("tanggal_selesai tidak boleh lebih awal dari tanggal_mulai"));
+            }
+        }
+        (None, "PKWT") => {
+            return Err(AppError::bad("kontrak PKWT wajib memiliki tanggal_selesai"));
+        }
+        _ => {}
+    }
+    if let Some(p) = i.masa_percobaan_bulan {
+        if i.jenis != "PKWTT" {
+            return Err(AppError::bad("masa percobaan hanya berlaku untuk kontrak PKWTT"));
+        }
+        if !(0..=3).contains(&p) {
+            return Err(AppError::bad("masa_percobaan_bulan maksimal 3 bulan menurut UU Ketenagakerjaan"));
+        }
+    }
+    if let Some(c) = &i.catatan { maks(c, "catatan", 1000)?; }
     Ok(())
 }
 

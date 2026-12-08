@@ -11,9 +11,9 @@
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult, ValidJson, ValidQuery};
 use crate::handlers::nama_karyawan;
-use crate::models::{PerjalananInput, PerjalananResponse, StatusInput};
+use crate::models::{PengajuanStatusInput, PerjalananInput, PerjalananResponse};
 use crate::repositories::{KaryawanRepository, PerjalananRepository};
-use crate::services::{perjalanan as svc, validasi};
+use crate::services::{perjalanan as svc, persetujuan, validasi};
 use crate::AppState;
 use axum::{extract::{Path, State}, http::{header, StatusCode}, response::IntoResponse, Json};
 use serde::Deserialize;
@@ -39,7 +39,8 @@ fn resp(p: crate::entities::perjalanan_dinas::Model) -> PerjalananResponse {
         id: p.id, karyawan_id: p.karyawan_id, tujuan: p.tujuan, keperluan: p.keperluan,
         tanggal_berangkat: p.tanggal_berangkat, tanggal_kembali: p.tanggal_kembali,
         biaya_transport: p.biaya_transport, biaya_penginapan: p.biaya_penginapan,
-        uang_harian: p.uang_harian, total_biaya: p.total_biaya, status: p.status,
+        uang_harian: p.uang_harian, total_biaya: p.total_biaya, status: p.status.clone(),
+        status_label: persetujuan::label_status(&p.status),
         dibuat_pada: p.dibuat_pada,
     }
 }
@@ -104,30 +105,42 @@ pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): V
         body.karyawan_id, &body.tujuan, &body.keperluan, &body.tanggal_berangkat, &body.tanggal_kembali,
         body.biaya_transport, body.biaya_penginapan, body.uang_harian, total,
         &k.nama, &k.divisi, &k.jabatan, &dibuat_pada,
+        persetujuan::status_awal(k.atasan_id),
     ).await?;
     Ok(Json(resp_lengkap(&st, p).await))
 }
 
-/// Hanya Admin HR / Manajer yang boleh mengubah status perjalanan
-/// dinas (403 untuk Karyawan) — pola yang sama dengan cuti.
-/// Efek absensi: menjadi Disetujui -> baris "Dinas" dibuat untuk
-/// tanggal yang kosong; berubah dari Disetujui ke status lain ->
-/// baris "Dinas" otomatis pengajuan ini dibersihkan.
-pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<StatusInput>) -> AppResult<Json<PerjalananResponse>> {
+/// Ubah status perjalanan mengikuti alur BERJENJANG (migrasi 012)
+/// — hak proses per tingkat sama seperti cuti. Efek absensi hanya
+/// pada PERSETUJUAN FINAL: menjadi Disetujui -> baris "Dinas"
+/// dibuat untuk tanggal yang kosong; berubah dari Disetujui ke
+/// status lain -> baris "Dinas" otomatis pengajuan ini dibersihkan
+/// (status akhir tidak dapat diubah lagi, jadi arah kedua hanya
+/// relevan untuk baris lama pra-berjenjang).
+pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<PengajuanStatusInput>) -> AppResult<Json<PerjalananResponse>> {
     let id = validasi::parse_id(&raw, "id perjalanan")?;
-    if user.peran != "Admin HR" && user.peran != "Manajer" {
-        return Err(AppError::Forbidden("hanya Admin HR atau Manajer yang boleh mengubah status perjalanan dinas".into()));
-    }
-    validasi::validasi_status_perjalanan(&body.status)?;
+    validasi::validasi_aksi_pengajuan(&body.status)?;
     let repo = PerjalananRepository::new(st.db.clone());
     let sebelum = repo.find_by_id(id).await?
         .ok_or_else(|| AppError::not_found("perjalanan dinas tidak ditemukan"))?;
-    let p = repo.update_status(id, &body.status).await?
+    if !persetujuan::sedang_menunggu(&sebelum.status) {
+        return Err(AppError::bad("pengajuan perjalanan ini sudah berstatus akhir dan tidak dapat diproses lagi"));
+    }
+    let k = KaryawanRepository::new(st.db.clone()).find_by_id(sebelum.karyawan_id).await?;
+    let atasan_id = k.as_ref().and_then(|k| k.atasan_id);
+    if body.status == "Dibatalkan" {
+        if !persetujuan::boleh_batalkan(&user, sebelum.karyawan_id) {
+            return Err(AppError::Forbidden("hanya pemilik pengajuan atau Admin HR/Manajer yang boleh membatalkan perjalanan dinas".into()));
+        }
+    } else if !persetujuan::boleh_proses(&user, &sebelum.status, atasan_id) {
+        return Err(AppError::Forbidden("anda tidak berhak memproses perjalanan dinas pada tingkat persetujuan ini".into()));
+    }
+    let target = persetujuan::status_berikut(&sebelum.status, &body.status)
+        .ok_or_else(|| AppError::bad("transisi status tidak sah"))?;
+    let p = repo.update_status(id, target).await?
         .ok_or_else(|| AppError::not_found("perjalanan dinas tidak ditemukan"))?;
-    if body.status == "Disetujui" {
+    if target == persetujuan::DISETUJUI {
         svc::sinkronkan_absensi_dinas(&st.db, &p).await?;
-    } else if sebelum.status == "Disetujui" {
-        svc::bersihkan_absensi_dinas(&st.db, &p).await?;
     }
     Ok(Json(resp_lengkap(&st, p).await))
 }

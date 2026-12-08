@@ -33,8 +33,12 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
     let hadir_hari_ini = dash.absensi.count_on(&today_s, &["Hadir", "Terlambat"]).await? as i64;
     let sedang_cuti = dash.karyawan.count_by_status("Cuti").await? as i64;
     let lowongan_aktif = dash.lowongan.count_by_status("Aktif").await? as i64;
-    let menunggu = cuti_repo.list(Some("Menunggu")).await?;
-    let pengajuan_menunggu_jumlah = menunggu.len() as i64;
+    // Antrean persetujuan mencakup TIGA modul berjenjang (cuti,
+    // perjalanan, lembur) pada tingkat mana pun.
+    let menunggu = cuti_repo.list_menunggu().await?;
+    let pengajuan_menunggu_jumlah = menunggu.len() as i64
+        + crate::repositories::PerjalananRepository::new(db.clone()).count_menunggu().await? as i64
+        + crate::repositories::LemburRepository::new(db.clone()).count_menunggu().await? as i64;
 
     // Grafik 7 hari terakhir (termasuk hari ini), urut menaik.
     let dari = today - Duration::days(6);
@@ -58,6 +62,8 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
             divisi: c.divisi_snapshot.clone().unwrap_or_default(), jenis: c.jenis.clone(),
             tanggal_mulai: c.tanggal_mulai.clone(), tanggal_selesai: c.tanggal_selesai.clone(),
             alasan: c.alasan.clone(), status: c.status.clone(),
+            status_label: crate::services::persetujuan::label_status(&c.status),
+            jenis_cuti_id: c.jenis_cuti_id, jumlah_hari: c.jumlah_hari,
         });
     }
 
@@ -74,8 +80,26 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
         }
     }
 
+    // Widget pengingat kontrak: kontrak Berjalan berakhir <= 30
+    // hari ke depan (termasuk yang sudah lewat tanggalnya).
+    let kontrak_repo = crate::repositories::KontrakRepository::new(db.clone());
+    let batas = (today + Duration::days(30)).format("%Y-%m-%d").to_string();
+    let pembagi = crate::services::parameter::nilai_f64(&db, "pkwt.kompensasi.pembagi", &today_s).await.unwrap_or(12.0);
+    let mut kontrak_segera_berakhir = Vec::new();
+    for k in kontrak_repo.list_segera_berakhir(&batas).await? {
+        let master = karyawan_repo.find_by_id(k.karyawan_id).await?;
+        let nama = k.nama_snapshot.clone().filter(|n| !n.is_empty())
+            .unwrap_or_else(|| master.as_ref().map(|m| m.nama.clone()).unwrap_or_default());
+        let divisi = k.divisi_snapshot.clone().filter(|d| !d.is_empty())
+            .unwrap_or_else(|| master.as_ref().map(|m| m.divisi.clone()).unwrap_or_default());
+        let jabatan = k.jabatan_snapshot.clone().filter(|j| !j.is_empty())
+            .unwrap_or_else(|| master.as_ref().map(|m| m.jabatan.clone()).unwrap_or_default());
+        kontrak_segera_berakhir.push(crate::services::kontrak::respons(&k, nama, divisi, jabatan, &today_s, pembagi));
+    }
+
     Ok(DashboardResponse {
         total_karyawan, hadir_hari_ini, sedang_cuti, lowongan_aktif, pengajuan_menunggu_jumlah,
         grafik_kehadiran: grafik, onboarding, persetujuan_menunggu, jadwal_wawancara,
+        kontrak_segera_berakhir,
     })
 }

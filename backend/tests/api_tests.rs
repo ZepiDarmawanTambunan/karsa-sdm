@@ -9,7 +9,7 @@
 //!   setelah suite selesai (DROP DATABASE) oleh langkah verifikasi.
 //! Suite test yang SAMA berjalan di kedua backend.
 use axum::{body::Body, http::{header, Method, Request, StatusCode}, Router};
-use karsa_sdm_backend::{init_app, services::payroll::hitung_payroll};
+use karsa_sdm_backend::init_app;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -154,17 +154,36 @@ async fn alur_cuti_forbidden_lalu_disetujui() {
         "karyawan_id": kid, "jenis": "Cuti Tahunan", "tanggal_mulai": "2026-12-01",
         "tanggal_selesai": "2026-12-03", "alasan": "Liburan" }))).await;
     assert_eq!(s, StatusCode::OK, "{c}");
-    assert_eq!(c["status"], "Menunggu");
+    // Alur BERJENJANG (Bab 7): Dewi punya atasan (Budi) pada seed ->
+    // pengajuan mulai di tingkat atasan, label ramah ikut respons.
+    assert_eq!(c["status"], "MENUNGGU_ATASAN");
+    assert_eq!(c["status_label"], "Menunggu Atasan");
     let cid = c["id"].as_i64().unwrap();
 
-    // Karyawan mencoba menyetujui -> 403
+    // Karyawan (bukan atasan) mencoba menyetujui -> 403
     let (s, _) = req(&app, Method::PUT, &format!("/api/cuti/{cid}/status"), Some(&karyawan_tok), Some(json!({ "status": "Disetujui" }))).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 
-    // Admin menyetujui -> Disetujui
+    // Atasan (akun Manajer tertaut Budi, atasan Dewi) menyetujui ->
+    // naik ke tingkat HR, BELUM final.
+    let manajer = token(&app, "manajer@karsa.id", "manajer123").await;
+    let (s, v) = req(&app, Method::PUT, &format!("/api/cuti/{cid}/status"), Some(&manajer), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "MENUNGGU_HR");
+    assert_eq!(v["status_label"], "Menunggu HR");
+
+    // Admin HR menyetujui tingkat 2 -> Disetujui (final).
     let (s, v) = req(&app, Method::PUT, &format!("/api/cuti/{cid}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["status"], "Disetujui");
+
+    // Saldo Cuti Tahunan Dewi terkonsumsi 3 hari kerja (1-3 Des 2026):
+    // kuota 12 -> sisa 9.
+    let (s, saldo) = req(&app, Method::GET, &format!("/api/karyawan/{kid}/saldo-cuti?tahun=2026"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{saldo}");
+    let tahunan = saldo.as_array().unwrap().iter().find(|r| r["jenis_kode"] == "TAHUNAN").expect("saldo tahunan ada");
+    assert_eq!(tahunan["terpakai"], 3.0);
+    assert_eq!(tahunan["sisa"], 9.0);
 
     // Export CSV tidak tertukar dengan rute :id
     let (s, _) = req(&app, Method::GET, "/api/cuti/export", Some(&admin), None).await;
@@ -173,16 +192,12 @@ async fn alur_cuti_forbidden_lalu_disetujui() {
 
 #[tokio::test]
 async fn payroll_generate_sesuai_rumus() {
-    // Unit: rumus untuk gaji pokok Rp10.000.000
-    let h = hitung_payroll(10_000_000);
-    assert_eq!(h.tunjangan, 1_000_000);
-    assert_eq!(h.bpjs_kesehatan, 100_000);
-    assert_eq!(h.bpjs_ketenagakerjaan, 200_000);
-    assert_eq!(h.pph21, 550_000); // 5% x (10jt + 1jt), bruto > 5jt
-    assert_eq!(h.gaji_bersih, 10_150_000);
-    // Di bawah ambang: tanpa PPh21
-    assert_eq!(hitung_payroll(4_000_000).pph21, 0);
-
+    // Payroll RESMI (Bab 4): parameter + TER. Karyawan baru pokok
+    // Rp10.000.000, TK/0, tanpa komponen:
+    // dasar BPJS 10jt; JKK 0,54% = 54.000; JKM 0,3% = 30.000;
+    // bruto pajak 10.084.000 -> TER A 2,25% -> PPh 226.890;
+    // Kes karyawan 100.000; JHT 200.000; JP 100.000;
+    // bersih 10.000.000 - 100.000 - 300.000 - 226.890 = 9.373.110.
     let app = test_app("payroll").await;
     let t = token(&app, "admin@karsa.id", "admin123").await;
     let (s, v) = req(&app, Method::POST, "/api/karyawan", Some(&t), Some(json!({
@@ -195,12 +210,15 @@ async fn payroll_generate_sesuai_rumus() {
     let (s, rows) = req(&app, Method::POST, "/api/payroll/generate", Some(&t), Some(json!({ "periode": "2099-01" }))).await;
     assert_eq!(s, StatusCode::OK, "{rows}");
     let row = rows.as_array().unwrap().iter().find(|r| r["karyawan_id"].as_i64() == Some(kid)).expect("payroll karyawan contoh ada");
-    assert_eq!(row["tunjangan"], 1_000_000);
+    assert_eq!(row["tunjangan"], 0);
     assert_eq!(row["bpjs_kesehatan"], 100_000);
-    assert_eq!(row["bpjs_ketenagakerjaan"], 200_000);
-    assert_eq!(row["pph21"], 550_000);
-    assert_eq!(row["gaji_bersih"], 10_150_000);
+    assert_eq!(row["bpjs_ketenagakerjaan"], 300_000); // JHT 200rb + JP 100rb
+    assert_eq!(row["pph21"], 226_890);
+    assert_eq!(row["gaji_bersih"], 9_373_110);
+    assert_eq!(row["bruto_pajak"], 10_084_000);
     assert_eq!(row["status"], "Proses");
+    // Rincian snapshot tersimpan per baris.
+    assert!(row["detail"].as_array().is_some_and(|d| d.iter().any(|x| x["nama"].as_str().is_some_and(|n| n.starts_with("PPh 21")))), "{row}");
 
     // Generate ulang periode sama: tidak duplikat
     let (s, rows2) = req(&app, Method::POST, "/api/payroll/generate", Some(&t), Some(json!({ "periode": "2099-01" }))).await;
@@ -475,7 +493,7 @@ async fn snapshot_riwayat_tidak_berubah() {
     assert_eq!(s, StatusCode::OK, "{rows}");
     let row = rows.as_array().unwrap().iter().find(|r| r["karyawan_id"].as_i64() == Some(kid)).unwrap();
     assert_eq!(row["divisi"], "Keuangan");
-    assert_eq!(row["gaji_bersih"], 8120000);
+    assert_eq!(row["gaji_bersih"], 7558992);
 
     // Cuti & kinerja dibuat saat divisi Keuangan.
     let (s, ct) = req(&app, Method::POST, "/api/cuti", Some(&admin), Some(json!({
@@ -518,7 +536,7 @@ async fn snapshot_riwayat_tidak_berubah() {
     assert_eq!(row["divisi"], "Keuangan", "slip lama harus tetap divisi saat dibuat");
     assert_eq!(row["jabatan"], "Staff Keuangan");
     assert_eq!(row["gaji_pokok"], 8000000);
-    assert_eq!(row["gaji_bersih"], 8120000);
+    assert_eq!(row["gaji_bersih"], 7558992);
     // Cuti tetap divisi saat pengajuan.
     let (s, rows) = req(&app, Method::GET, "/api/cuti", Some(&admin), None).await;
     assert_eq!(s, StatusCode::OK);
@@ -1134,7 +1152,9 @@ async fn perjalanan_dinas_alur_dan_absensi() {
         "tanggal_berangkat": "2027-05-10", "tanggal_kembali": "2027-05-12",
         "biaya_transport": 500000, "biaya_penginapan": 900000, "uang_harian": 200000 }))).await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    assert_eq!(p["status"], "Menunggu");
+    // Karyawan baru tanpa atasan -> langsung tingkat HR.
+    assert_eq!(p["status"], "MENUNGGU_HR");
+    assert_eq!(p["status_label"], "Menunggu HR");
     assert_eq!(p["jumlah_hari"], 3);
     assert_eq!(p["total_biaya"], 2000000);
     assert_eq!(p["karyawan_nama"], "Dinas Orang");
@@ -1148,7 +1168,7 @@ async fn perjalanan_dinas_alur_dan_absensi() {
     assert_eq!(v["tujuan"], "Surabaya");
 
     // Filter list: status & karyawan & rentang tanggal.
-    let (s, rows) = req(&app, Method::GET, &format!("/api/perjalanan?status=Menunggu&karyawan_id={kid}"), Some(&admin), None).await;
+    let (s, rows) = req(&app, Method::GET, &format!("/api/perjalanan?status=MENUNGGU_HR&karyawan_id={kid}"), Some(&admin), None).await;
     assert_eq!(s, StatusCode::OK, "{rows}");
     assert!(rows.as_array().unwrap().iter().any(|r| r["id"].as_i64() == Some(pid)));
     let (s, rows) = req(&app, Method::GET, "/api/perjalanan?dari=2027-05-01&sampai=2027-05-31", Some(&admin), None).await;
@@ -1203,26 +1223,15 @@ async fn perjalanan_dinas_alur_dan_absensi() {
     let baris13 = semua.iter().find(|r| r["tanggal"] == "2027-05-13").unwrap();
     assert_eq!(baris13["keterangan"], format!("Perjalanan dinas #{pid2}"));
 
-    // Ubah pengajuan #1 dari Disetujui -> Ditolak: baris Dinas
-    // tanggal 10 (hanya dicakup #1) dibersihkan; tanggal 11 & 12
-    // masih dicakup #2 yang Disetujui, jadi barisnya DIPERTAHANKAN
-    // dan penandanya dialihkan ke #2 (bersama baris 13 milik #2,
-    // sisa 3 baris semuanya berpenanda #2).
+    // PERUBAHAN ALUR (Bab 7): status akhir BERSIFAT FINAL — pengajuan
+    // yang sudah Disetujui tidak bisa diubah lagi lewat API (dulu
+    // boleh bolak-balik). Mencoba menolak/menyetujui ulang -> 400 dan
+    // baris absensi Dinas tidak berubah sama sekali.
     let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid}/status"), Some(&admin), Some(json!({ "status": "Ditolak" }))).await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["status"], "Ditolak");
-    let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid}"), Some(&admin), None).await;
-    assert_eq!(s, StatusCode::OK);
-    let sisa = rows.as_array().unwrap();
-    assert_eq!(sisa.len(), 3, "{rows}");
-    assert!(sisa.iter().all(|r| r["status"] == "Dinas"));
-    assert!(sisa.iter().all(|r| r["keterangan"].as_str() == Some(&format!("Perjalanan dinas #{pid2}"))), "{rows}");
-    assert!(!sisa.iter().any(|r| r["tanggal"] == "2027-05-10"));
-
-    // Setujui kembali #1 -> baris 2027-05-10 dibuat ulang (idempotent
-    // dua arah); total baris kembali 4.
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
     let (s, _) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
-    assert_eq!(s, StatusCode::OK);
+    assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={kid}"), Some(&admin), None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(rows.as_array().unwrap().len(), 4, "{rows}");
@@ -1244,6 +1253,13 @@ async fn perjalanan_dinas_alur_dan_absensi() {
         "biaya_transport": 100000, "biaya_penginapan": 0, "uang_harian": 150000 }))).await;
     assert_eq!(s, StatusCode::OK, "{p3}");
     let pid3 = p3["id"].as_i64().unwrap();
+    // Dewi punya atasan pada seed -> dua tingkat: persetujuan pertama
+    // (Admin HR bertindak di tingkat atasan) baru MENUNGGU_HR dan
+    // belum menyinkronkan absensi; persetujuan kedua final.
+    assert_eq!(p3["status"], "MENUNGGU_ATASAN");
+    let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid3}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "MENUNGGU_HR");
     let (s, _) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid3}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
     assert_eq!(s, StatusCode::OK);
     let (s, rows) = req(&app, Method::GET, &format!("/api/absensi?karyawan_id={dewi}&tanggal={tgl_ini}"), Some(&admin), None).await;
@@ -1367,12 +1383,353 @@ async fn perjalanan_dinas_validasi_dan_dokumen() {
     assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
 
     // TANPA aturan blokir persetujuan: pengajuan tanpa lampiran pun
-    // boleh disetujui (beda dengan cuti sakit > 1 hari).
+    // boleh disetujui (beda dengan cuti sakit > 1 hari). Dewi punya
+    // atasan -> perlu dua persetujuan (tingkat atasan lalu HR).
     let mut lain = dasar.clone(); lain["tujuan"] = json!("Semarang");
     let (s, p2) = req(&app, Method::POST, "/api/perjalanan", Some(&admin), Some(lain)).await;
     assert_eq!(s, StatusCode::OK, "{p2}");
     let pid2 = p2["id"].as_i64().unwrap();
     let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid2}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "MENUNGGU_HR");
+    let (s, v) = req(&app, Method::PUT, &format!("/api/perjalanan/{pid2}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "Disetujui");
+}
+
+// =============================================================
+// Test modul pengembangan (migrasi 007-012): parameter, payroll
+// resmi, lembur, kalender & saldo cuti, kontrak, persetujuan
+// berjenjang.
+// =============================================================
+
+async fn buat_karyawan(app: &Router, admin: &str, nama: &str, email: &str, gaji: i64, ekstra: Value) -> Value {
+    let mut body = json!({
+        "nama": nama, "email": email, "telepon": "0812",
+        "divisi": "Operasional", "jabatan": "Staff", "status": "Aktif",
+        "tanggal_masuk": "2024-01-02", "gaji_pokok": gaji });
+    if let (Some(obj), Some(ext)) = (body.as_object_mut(), ekstra.as_object()) {
+        for (k, v) in ext { obj.insert(k.clone(), v.clone()); }
+    }
+    let (s, v) = req(app, Method::POST, "/api/karyawan", Some(admin), Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    v
+}
+
+#[tokio::test]
+async fn parameter_versi_peran_dan_rentang() {
+    let app = test_app("parameter").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let manajer = token(&app, "manajer@karsa.id", "manajer123").await;
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+
+    // Semua login boleh membaca; nilai bawaan regulasi ter-seed.
+    let (s, rows) = req(&app, Method::GET, "/api/parameter", Some(&kary), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    let kes = rows.as_array().unwrap().iter().find(|r| r["kunci"] == "bpjs_kes.persen_karyawan").expect("parameter kes ada");
+    assert_eq!(kes["nilai"], "1");
+    assert_eq!(kes["jenis"], "REGULASI");
+    assert_eq!(kes["menyimpang_regulasi"], false);
+    let jp = rows.as_array().unwrap().iter().find(|r| r["kunci"] == "bpjs_tk.jp.plafon_dasar").expect("parameter jp ada");
+    assert_eq!(jp["nilai"], "11086300", "plafon JP memakai angka terkonfirmasi 2026");
+
+    // Ubah parameter: hanya Admin HR.
+    for t in [&kary, &manajer] {
+        let (s, v) = req(&app, Method::PUT, "/api/parameter/bpjs_kes.persen_karyawan", Some(t), Some(json!({
+            "nilai": "2", "alasan": "uji peran" }))).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+        assert_format_error(&v);
+    }
+    // Nilai di luar rentang sah -> 400; tanpa alasan -> 400.
+    let (s, v) = req(&app, Method::PUT, "/api/parameter/bpjs_kes.persen_karyawan", Some(&admin), Some(json!({
+        "nilai": "150", "alasan": "uji rentang" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+    let (s, _) = req(&app, Method::PUT, "/api/parameter/bpjs_kes.persen_karyawan", Some(&admin), Some(json!({
+        "nilai": "2" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Kunci tidak dikenal -> 404.
+    let (s, _) = req(&app, Method::PUT, "/api/parameter/kunci.ngawur", Some(&admin), Some(json!({
+        "nilai": "2", "alasan": "uji" }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Admin mengubah -> versi BARU (riwayat 2 baris), nilai aktif
+    // berubah dan ditandai menyimpang dari regulasi (1%).
+    let (s, v) = req(&app, Method::PUT, "/api/parameter/bpjs_kes.persen_karyawan", Some(&admin), Some(json!({
+        "nilai": "2", "berlaku_mulai": "2026-01-01", "alasan": "Kebijakan perusahaan uji" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["nilai"], "2");
+    assert_eq!(v["menyimpang_regulasi"], true);
+    let (s, riwayat) = req(&app, Method::GET, "/api/parameter/riwayat?kunci=bpjs_kes.persen_karyawan", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(riwayat.as_array().unwrap().len(), 2, "{riwayat}");
+
+    // Tabel referensi pajak ter-seed sebagai data.
+    let (s, r) = req(&app, Method::GET, "/api/parameter/referensi", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["ptkp"].as_array().unwrap().len(), 8);
+    assert!(r["ter"].as_array().unwrap().len() >= 120, "tabel TER A/B/C lengkap");
+    let ter_a_15 = r["ter"].as_array().unwrap().iter()
+        .find(|t| t["kategori"] == "A" && t["batas_bawah"] == 7500000 && t["batas_atas"] == 8550000)
+        .expect("lapisan TER A 1,5% ada");
+    assert_eq!(ter_a_15["tarif_persen"], 1.5);
+}
+
+#[tokio::test]
+async fn payroll_kriteria_angka_dokumen() {
+    let app = test_app("kriteria").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+
+    // CONTOH 1 dokumen: Nur Hidayah (seed) TK/0 pokok Rp8.000.000
+    // tanpa komponen -> PPh 121.008, bersih 7.558.992.
+    let (s, rows) = req(&app, Method::POST, "/api/payroll/generate", Some(&admin), Some(json!({ "periode": "2099-03" }))).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    let nur = rows.as_array().unwrap().iter().find(|r| r["karyawan_nama"] == "Nur Hidayah").expect("payroll Nur ada");
+    assert_eq!(nur["pph21"], 121_008, "{nur}");
+    assert_eq!(nur["gaji_bersih"], 7_558_992, "{nur}");
+    assert_eq!(nur["bruto_pajak"], 8_067_200);
+    assert_eq!(nur["total_beban_perusahaan"], 8_843_200); // 8jt + iuran perusahaan 843.200
+
+    // CONTOH 2 dokumen (plafon JP baru): karyawan baru K/1 pokok
+    // Rp15.000.000 + komponen "Tunjangan Jabatan" 10% PERSEN_POKOK.
+    let k2 = buat_karyawan(&app, &admin, "Kriteria Dua", "kriteria.dua@karsa.id", 15_000_000,
+        json!({ "status_ptkp": "K/1" })).await;
+    let kid2 = k2["id"].as_i64().unwrap();
+    let (s, komps) = req(&app, Method::GET, "/api/komponen-gaji", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{komps}");
+    let tj = komps.as_array().unwrap().iter().find(|k| k["nama"] == "Tunjangan Jabatan").expect("komponen seed ada");
+    let tjid = tj["id"].as_i64().unwrap();
+    let (s, v) = req(&app, Method::POST, &format!("/api/karyawan/{kid2}/komponen"), Some(&admin), Some(json!({ "komponen_id": tjid }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let (s, rows) = req(&app, Method::POST, "/api/payroll/generate", Some(&admin), Some(json!({ "periode": "2099-04" }))).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    let row = rows.as_array().unwrap().iter().find(|r| r["karyawan_id"].as_i64() == Some(kid2)).expect("payroll kriteria 2 ada");
+    assert_eq!(row["tunjangan"], 1_500_000);
+    assert_eq!(row["pph21"], 1_164_702, "{row}");
+    assert_eq!(row["gaji_bersih"], 14_774_435, "{row}");
+
+    // DESEMBER: karyawan 8jt TK/0 digaji Jan-Nov 2027 (TER), lalu
+    // Desember direkonsiliasi tahunan -> PPh 423.212 persis dokumen.
+    let kd = buat_karyawan(&app, &admin, "Desember Orang", "desember.orang@karsa.id", 8_000_000, json!({})).await;
+    let kdes = kd["id"].as_i64().unwrap();
+    for bulan in 1..=11 {
+        let (s, _) = req(&app, Method::POST, "/api/payroll/generate", Some(&admin), Some(json!({ "periode": format!("2027-{bulan:02}") }))).await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    let (s, rows) = req(&app, Method::POST, "/api/payroll/generate", Some(&admin), Some(json!({ "periode": "2027-12" }))).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    let des = rows.as_array().unwrap().iter().find(|r| r["karyawan_id"].as_i64() == Some(kdes)).expect("payroll Desember ada");
+    assert_eq!(des["bulan_terakhir"], true);
+    assert_eq!(des["pph21"], 423_212, "{des}");
+}
+
+#[tokio::test]
+async fn lembur_hitung_dan_masuk_payroll() {
+    let app = test_app("lembur").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    // Pokok 8.650.000 tanpa tunjangan tetap -> upah sejam tepat 50.000.
+    let k = buat_karyawan(&app, &admin, "Lembur Orang", "lembur.orang@karsa.id", 8_650_000, json!({})).await;
+    let kid = k["id"].as_i64().unwrap();
+
+    // Hari kerja Senin 2026-12-07, 17:00-20:00 (3 jam) -> 275.000.
+    let (s, l) = req(&app, Method::POST, "/api/lembur", Some(&admin), Some(json!({
+        "karyawan_id": kid, "tanggal": "2026-12-07", "jam_mulai": "17:00", "jam_selesai": "20:00",
+        "jenis": "HARI_KERJA", "alasan": "Tutup buku" }))).await;
+    assert_eq!(s, StatusCode::OK, "{l}");
+    assert_eq!(l["status"], "MENUNGGU_HR");
+    assert_eq!(l["upah_sejam"], 50_000);
+    assert_eq!(l["total_upah"], 275_000);
+    let lid = l["id"].as_i64().unwrap();
+
+    // Hari libur Minggu 2026-12-13, 08:00-17:00 (9 jam), pola 5 hari
+    // (bawaan tanpa jam kerja) -> 8x2 + 1x3 = 19 x 50.000 = 950.000.
+    let (s, l2) = req(&app, Method::POST, "/api/lembur", Some(&admin), Some(json!({
+        "karyawan_id": kid, "tanggal": "2026-12-13", "jam_mulai": "08:00", "jam_selesai": "17:00",
+        "jenis": "HARI_LIBUR", "alasan": "Maintenance" }))).await;
+    assert_eq!(s, StatusCode::OK, "{l2}");
+    assert_eq!(l2["total_upah"], 950_000, "{l2}");
+    let lid2 = l2["id"].as_i64().unwrap();
+
+    // Setujui keduanya (tanpa atasan: satu tingkat HR).
+    for id in [lid, lid2] {
+        let (s, v) = req(&app, Method::PUT, &format!("/api/lembur/{id}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["status"], "Disetujui");
+    }
+
+    // Generate payroll Desember 2026: upah lembur masuk sebagai
+    // penghasilan (kolom tunjangan agregat memuatnya).
+    let (s, rows) = req(&app, Method::POST, "/api/payroll/generate", Some(&admin), Some(json!({ "periode": "2026-12" }))).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    let row = rows.as_array().unwrap().iter().find(|r| r["karyawan_id"].as_i64() == Some(kid)).expect("payroll lembur ada");
+    assert_eq!(row["tunjangan"], 1_225_000, "{row}");
+    assert!(row["detail"].as_array().unwrap().iter().any(|d| d["nama"] == "Upah Lembur"), "{row}");
+
+    // Baris lembur tertandai masuk payroll.
+    let (s, l) = req(&app, Method::GET, &format!("/api/lembur/{lid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(l["masuk_payroll"], true);
+
+    // DELETE lembur -> 405.
+    let (s, v) = req(&app, Method::DELETE, &format!("/api/lembur/{lid}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED, "{v}");
+    assert_format_error(&v);
+}
+
+#[tokio::test]
+async fn saldo_cuti_kurang_ditolak_dan_kalender() {
+    let app = test_app("saldo").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let k = buat_karyawan(&app, &admin, "Saldo Orang", "saldo.orang@karsa.id", 6_000_000, json!({})).await;
+    let kid = k["id"].as_i64().unwrap();
+
+    // Master jenis cuti dari data (bukan enum).
+    let (s, jenis) = req(&app, Method::GET, "/api/jenis-cuti", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{jenis}");
+    let tahunan = jenis.as_array().unwrap().iter().find(|j| j["kode"] == "TAHUNAN").expect("master tahunan ada");
+    assert_eq!(tahunan["kuota_hari"], 12.0);
+    let jid = tahunan["id"].as_i64().unwrap();
+
+    // 13 hari kerja (4-20 Jan 2027) melebihi kuota 12 -> 400.
+    let (s, v) = req(&app, Method::POST, "/api/cuti", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "Cuti Tahunan", "jenis_cuti_id": jid,
+        "tanggal_mulai": "2027-01-04", "tanggal_selesai": "2027-01-20", "alasan": "Terlalu lama" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_format_error(&v);
+
+    // 12 hari kerja (4-19 Jan 2027) pas kuota -> diterima.
+    let (s, c) = req(&app, Method::POST, "/api/cuti", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "Cuti Tahunan", "jenis_cuti_id": jid,
+        "tanggal_mulai": "2027-01-04", "tanggal_selesai": "2027-01-19", "alasan": "Pas kuota" }))).await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    assert_eq!(c["jumlah_hari"], 12.0);
+    assert_eq!(c["jenis"], "Cuti Tahunan");
+
+    // Kalender: libur 2026 ter-seed; tambah libur khusus oleh Admin.
+    let (s, libur) = req(&app, Method::GET, "/api/kalender/libur?tahun=2026", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{libur}");
+    assert!(libur.as_array().unwrap().len() >= 20, "libur nasional + cuti bersama 2026");
+    assert!(libur.as_array().unwrap().iter().any(|h| h["tanggal"] == "2026-12-25"));
+    let (s, v) = req(&app, Method::POST, "/api/kalender/libur", Some(&admin), Some(json!({
+        "tanggal": "2027-02-01", "nama": "Libur Khusus Uji", "jenis": "KHUSUS" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // Tanggal ganda -> 409.
+    let (s, v) = req(&app, Method::POST, "/api/kalender/libur", Some(&admin), Some(json!({
+        "tanggal": "2027-02-01", "nama": "Duplikat", "jenis": "KHUSUS" }))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+}
+
+#[tokio::test]
+async fn kontrak_kompensasi_perpanjang_dan_pengingat() {
+    let app = test_app("kontrak").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let k = buat_karyawan(&app, &admin, "Kontrak Orang", "kontrak.orang@karsa.id", 6_000_000, json!({})).await;
+    let kid = k["id"].as_i64().unwrap();
+
+    // PKWT 12 bulan upah 6jt -> estimasi kompensasi 6.000.000.
+    let (s, c) = req(&app, Method::POST, "/api/kontrak", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "PKWT", "nomor_kontrak": "PKWT/UJI/001",
+        "tanggal_mulai": "2025-06-01", "tanggal_selesai": "2026-05-31" }))).await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    assert_eq!(c["estimasi_kompensasi"], 6_000_000, "{c}");
+    let cid = c["id"].as_i64().unwrap();
+
+    // Selesaikan -> kompensasi terhitung tersimpan.
+    let (s, v) = req(&app, Method::PUT, &format!("/api/kontrak/{cid}/status"), Some(&admin), Some(json!({ "status": "Berakhir" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "Berakhir");
+    assert_eq!(v["kompensasi"], 6_000_000);
+
+    // PKWTT dengan masa percobaan > 3 bulan -> 400.
+    let (s, v) = req(&app, Method::POST, "/api/kontrak", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "PKWTT", "nomor_kontrak": "PKWTT/UJI/001",
+        "tanggal_mulai": "2026-06-01", "masa_percobaan_bulan": 6 }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    // PKWT tanpa tanggal selesai -> 400.
+    let (s, _) = req(&app, Method::POST, "/api/kontrak", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "PKWT", "nomor_kontrak": "PKWT/UJI/002",
+        "tanggal_mulai": "2026-06-01" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Perpanjang: baris baru tertaut, baris lama DIPERPANJANG.
+    let (s, c2) = req(&app, Method::POST, "/api/kontrak", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "PKWT", "nomor_kontrak": "PKWT/UJI/003",
+        "tanggal_mulai": "2026-06-01", "tanggal_selesai": "2026-11-30" }))).await;
+    assert_eq!(s, StatusCode::OK, "{c2}");
+    let cid2 = c2["id"].as_i64().unwrap();
+    let (s, baru) = req(&app, Method::POST, &format!("/api/kontrak/{cid2}/perpanjang"), Some(&admin), Some(json!({
+        "tanggal_selesai_baru": "2027-11-30" }))).await;
+    assert_eq!(s, StatusCode::OK, "{baru}");
+    assert_eq!(baru["kontrak_sebelumnya_id"], cid2);
+    let (s, lama) = req(&app, Method::GET, &format!("/api/kontrak/{cid2}"), Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(lama["status"], "Diperpanjang");
+
+    // Pengingat: kontrak berakhir <= 30 hari dari hari ini tampil di
+    // endpoint segera-berakhir dan widget dashboard.
+    let today = chrono::Local::now().date_naive();
+    let selesai = (today + chrono::Duration::days(10)).format("%Y-%m-%d").to_string();
+    let mulai = (today - chrono::Duration::days(80)).format("%Y-%m-%d").to_string();
+    let (s, c3) = req(&app, Method::POST, "/api/kontrak", Some(&admin), Some(json!({
+        "karyawan_id": kid, "jenis": "PKWT", "nomor_kontrak": "PKWT/UJI/004",
+        "tanggal_mulai": mulai, "tanggal_selesai": selesai }))).await;
+    assert_eq!(s, StatusCode::OK, "{c3}");
+    let (s, rows) = req(&app, Method::GET, "/api/kontrak/segera-berakhir", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{rows}");
+    assert!(rows.as_array().unwrap().iter().any(|r| r["nomor_kontrak"] == "PKWT/UJI/004"), "{rows}");
+    let (s, d) = req(&app, Method::GET, "/api/dashboard", Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(d["kontrak_segera_berakhir"].as_array().unwrap().iter().any(|r| r["nomor_kontrak"] == "PKWT/UJI/004"), "{d}");
+}
+
+#[tokio::test]
+async fn berjenjang_lembur_dua_tingkat_dan_penolakan_final() {
+    let app = test_app("berjenjang").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let a = buat_karyawan(&app, &admin, "Atasan Orang", "atasan.orang@karsa.id", 9_000_000, json!({})).await;
+    let aid = a["id"].as_i64().unwrap();
+    // Bawahan dengan atasan A; atasan diri sendiri -> 400; atasan
+    // tidak ada -> 404.
+    let b = buat_karyawan(&app, &admin, "Bawahan Orang", "bawahan.orang@karsa.id", 7_000_000, json!({ "atasan_id": aid })).await;
+    let bid = b["id"].as_i64().unwrap();
+    assert_eq!(b["atasan_id"], aid);
+    let (s, v) = req(&app, Method::PUT, &format!("/api/karyawan/{bid}"), Some(&admin), Some(json!({
+        "nama": "Bawahan Orang", "email": "bawahan.orang@karsa.id", "telepon": "0812",
+        "divisi": "Operasional", "jabatan": "Staff", "status": "Aktif",
+        "tanggal_masuk": "2024-01-02", "gaji_pokok": 7000000, "atasan_id": bid }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = req(&app, Method::PUT, &format!("/api/karyawan/{bid}"), Some(&admin), Some(json!({
+        "nama": "Bawahan Orang", "email": "bawahan.orang@karsa.id", "telepon": "0812",
+        "divisi": "Operasional", "jabatan": "Staff", "status": "Aktif",
+        "tanggal_masuk": "2024-01-02", "gaji_pokok": 7000000, "atasan_id": 999999 }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+
+    // Lembur bawahan mulai di MENUNGGU_ATASAN; Admin menyetujui
+    // tingkat 1 -> MENUNGGU_HR; tingkat 2 -> Disetujui.
+    let (s, l) = req(&app, Method::POST, "/api/lembur", Some(&admin), Some(json!({
+        "karyawan_id": bid, "tanggal": "2026-12-07", "jam_mulai": "17:00", "jam_selesai": "19:00",
+        "jenis": "HARI_KERJA", "alasan": "Proyek" }))).await;
+    assert_eq!(s, StatusCode::OK, "{l}");
+    assert_eq!(l["status"], "MENUNGGU_ATASAN");
+    assert_eq!(l["status_label"], "Menunggu Atasan");
+    let lid = l["id"].as_i64().unwrap();
+    let (s, v) = req(&app, Method::PUT, &format!("/api/lembur/{lid}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "MENUNGGU_HR");
+    let (s, v) = req(&app, Method::PUT, &format!("/api/lembur/{lid}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["status"], "Disetujui");
+
+    // Penolakan di tingkat 1 langsung final; aksi lanjutan -> 400.
+    let (s, l2) = req(&app, Method::POST, "/api/lembur", Some(&admin), Some(json!({
+        "karyawan_id": bid, "tanggal": "2026-12-08", "jam_mulai": "17:00", "jam_selesai": "19:00",
+        "jenis": "HARI_KERJA", "alasan": "Proyek" }))).await;
+    assert_eq!(s, StatusCode::OK, "{l2}");
+    let lid2 = l2["id"].as_i64().unwrap();
+    let (s, v) = req(&app, Method::PUT, &format!("/api/lembur/{lid2}/status"), Some(&admin), Some(json!({ "status": "Ditolak" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "Ditolak");
+    let (s, _) = req(&app, Method::PUT, &format!("/api/lembur/{lid2}/status"), Some(&admin), Some(json!({ "status": "Disetujui" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }

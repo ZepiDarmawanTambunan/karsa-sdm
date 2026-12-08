@@ -8,7 +8,15 @@ use chrono::{Duration, Local};
 use sea_orm::DatabaseConnection;
 
 fn kin(nama: &str, email: &str, tel: &str, divisi: &str, jabatan: &str, status: &str, masuk: &str, gaji: i64) -> KaryawanInput {
-    KaryawanInput { nama: nama.into(), email: email.into(), telepon: Some(tel.into()), divisi: divisi.into(), jabatan: jabatan.into(), status: Some(status.into()), tanggal_masuk: masuk.into(), gaji_pokok: gaji }
+    KaryawanInput {
+        nama: nama.into(), email: email.into(), telepon: Some(tel.into()), divisi: divisi.into(),
+        jabatan: jabatan.into(), status: Some(status.into()), tanggal_masuk: masuk.into(), gaji_pokok: gaji,
+        // Kolom payroll resmi & atasan diisi seed_referensi (langkah
+        // terpisah) agar contohnya juga berlaku untuk DB ter-upgrade.
+        status_ptkp: None, npwp: None, kelas_risiko_jkk: None,
+        ikut_bpjs_kes: None, ikut_bpjs_tk: None, nama_bank: None,
+        rekening_bank: None, atasan_id: None,
+    }
 }
 
 pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr> {
@@ -74,11 +82,15 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
     let cuti = CutiRepository::new(db.clone());
     let mulai = today.format("%Y-%m-%d").to_string();
     let selesai = (today + Duration::days(2)).format("%Y-%m-%d").to_string();
-    cuti.create(ids[8], "Cuti Tahunan", &mulai, &selesai, "Liburan keluarga", &data[8].nama, &data[8].divisi).await?; // Maya — akan disetujui di bawah
-    cuti.create(ids[4], "Cuti Tahunan", &mulai, &selesai, "Mudik ke kampung halaman", &data[4].nama, &data[4].divisi).await?; // Siti — Menunggu
-    cuti.create(ids[6], "Izin Sakit", &mulai, &mulai, "Demam, istirahat di rumah", &data[6].nama, &data[6].divisi).await?; // Fitri — Menunggu
-    cuti.create(ids[3], "Cuti Tahunan", &mulai, &selesai, "Acara keluarga", &data[3].nama, &data[3].divisi).await?; // Andi — Disetujui
-    cuti.create(ids[7], "Cuti Pribadi", &mulai, &mulai, "Urusan pribadi", &data[7].nama, &data[7].divisi).await?; // Rizky — Ditolak
+    // Status awal "MENUNGGU_HR": langkah data seed_referensi akan
+    // memetakan jenis ke master, mengonsumsi saldo baris Disetujui,
+    // dan menyesuaikan status menunggu ke MENUNGGU_ATASAN untuk
+    // karyawan yang punya atasan (satu kali, berpenanda).
+    cuti.create(ids[8], "Cuti Tahunan", &mulai, &selesai, "Liburan keluarga", &data[8].nama, &data[8].divisi, "MENUNGGU_HR", None, None).await?; // Maya — akan disetujui di bawah
+    cuti.create(ids[4], "Cuti Tahunan", &mulai, &selesai, "Mudik ke kampung halaman", &data[4].nama, &data[4].divisi, "MENUNGGU_HR", None, None).await?; // Siti — Menunggu
+    cuti.create(ids[6], "Izin Sakit", &mulai, &mulai, "Demam, istirahat di rumah", &data[6].nama, &data[6].divisi, "MENUNGGU_HR", None, None).await?; // Fitri — Menunggu
+    cuti.create(ids[3], "Cuti Tahunan", &mulai, &selesai, "Acara keluarga", &data[3].nama, &data[3].divisi, "MENUNGGU_HR", None, None).await?; // Andi — Disetujui
+    cuti.create(ids[7], "Cuti Pribadi", &mulai, &mulai, "Urusan pribadi", &data[7].nama, &data[7].divisi, "MENUNGGU_HR", None, None).await?; // Rizky — Ditolak
     let all = cuti.list(None).await?;
     if let Some(c) = all.get(0) { cuti.update_status(c.id, "Disetujui").await?; }
     if let Some(c) = all.get(3) { cuti.update_status(c.id, "Disetujui").await?; }

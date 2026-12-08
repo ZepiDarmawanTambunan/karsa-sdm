@@ -1,33 +1,52 @@
+//! PAYROLL RESMI (migrasi 008, Rancangan Bab 4).
+//!
+//! - POST /payroll/generate: mesin resmi di Service payroll
+//!   (komponen data + parameter berversi + TER + rekonsiliasi
+//!   Desember). Baris yang sudah ada pada periode itu — termasuk
+//!   yang sudah Terbayar — TIDAK dihitung ulang/diubah.
+//! - GET /payroll & /payroll/:id: dibaca dari snapshot tersimpan
+//!   + rincian payroll_detail (dasar halaman slip gaji).
+//! - Ekspor CSV: register periode, daftar PPh 21 (bahan 1721), dan
+//!   daftar iuran BPJS (bahan pelaporan iuran per program).
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult, ValidJson, ValidQuery};
 use crate::services::validasi;
-use crate::models::{GenerateInput, PayrollResponse, StatusInput};
+use crate::models::{GenerateInput, PayrollDetailItem, PayrollResponse, StatusInput};
 use crate::repositories::{KaryawanRepository, PayrollRepository};
-use crate::services::payroll::hitung_payroll;
+use crate::services::payroll::generate_payroll;
 use crate::AppState;
-use axum::{extract::{Path, State}, Json};
+use axum::{extract::{Path, State}, http::{header, StatusCode}, response::IntoResponse, Json};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 pub struct ListQuery { pub periode: Option<String> }
 
 async fn resp(st: &AppState, p: crate::entities::payroll::Model) -> PayrollResponse {
-    // PENTING (snapshot, migrasi 002): slip payroll dibaca dari nilai yang
-    // TERSIMPAN di baris payroll — nama/divisi/jabatan snapshot dan semua
-    // komponen angka salinan. TIDAK dihitung ulang dan TIDAK diambil dari
-    // data master karyawan saat ini. Fallback master hanya untuk baris
-    // sangat lama yang snapshot-nya kosong.
+    // PENTING (snapshot, migrasi 002/008): slip payroll dibaca dari
+    // nilai yang TERSIMPAN di baris payroll + rincian detailnya —
+    // TIDAK dihitung ulang dan TIDAK diambil dari data master saat
+    // ini. Fallback master hanya untuk baris sangat lama yang
+    // snapshot-nya kosong.
     let master = KaryawanRepository::new(st.db.clone()).find_by_id(p.karyawan_id).await.ok().flatten();
     let ambil = |snap: &Option<String>, f: fn(&crate::entities::karyawan::Model) -> String| -> String {
         match snap { Some(v) if !v.is_empty() => v.clone(), _ => master.as_ref().map(f).unwrap_or_default() }
     };
+    let detail = PayrollRepository::new(st.db.clone()).list_detail(p.id).await.unwrap_or_default()
+        .iter().map(|d| PayrollDetailItem {
+            id: d.id, nama: d.nama_snapshot.clone(), jenis: d.jenis.clone(),
+            jumlah: d.jumlah, urutan: d.urutan, keterangan: d.keterangan.clone(),
+        }).collect();
     PayrollResponse {
         karyawan_nama: ambil(&p.nama_snapshot, |k| k.nama.clone()),
         divisi: ambil(&p.divisi_snapshot, |k| k.divisi.clone()),
         jabatan: ambil(&p.jabatan_snapshot, |k| k.jabatan.clone()),
-        id: p.id, karyawan_id: p.karyawan_id, periode: p.periode, gaji_pokok: p.gaji_pokok,
+        id: p.id, karyawan_id: p.karyawan_id, periode: p.periode.clone(), gaji_pokok: p.gaji_pokok,
         tunjangan: p.tunjangan, bpjs_kesehatan: p.bpjs_kesehatan, bpjs_ketenagakerjaan: p.bpjs_ketenagakerjaan,
-        pph21: p.pph21, gaji_bersih: p.gaji_bersih, status: p.status,
+        pph21: p.pph21, gaji_bersih: p.gaji_bersih, status: p.status.clone(),
+        bruto_pajak: p.bruto_pajak, total_beban_perusahaan: p.total_beban_perusahaan,
+        status_ptkp: p.status_ptkp_snapshot.clone(), kategori_ter: p.kategori_ter_snapshot.clone(),
+        tarif_ter: p.tarif_ter_snapshot, bulan_terakhir: p.bulan_terakhir,
+        versi_parameter: p.versi_parameter_snapshot.clone(), detail,
     }
 }
 
@@ -39,18 +58,20 @@ pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): Valid
     Ok(Json(out))
 }
 
-/// Buat payroll untuk semua karyawan Aktif pada periode tsb (lewati yang sudah ada).
+pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>) -> AppResult<Json<PayrollResponse>> {
+    let id = validasi::parse_id(&raw, "id payroll")?;
+    let p = PayrollRepository::new(st.db.clone()).find_by_id(id).await?
+        .ok_or_else(|| AppError::not_found("payroll tidak ditemukan"))?;
+    Ok(Json(resp(&st, p).await))
+}
+
+/// Generate payroll resmi untuk semua karyawan Aktif pada periode
+/// (lewati yang sudah ada — generate ulang tidak mengubah slip lama).
 pub async fn generate(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<GenerateInput>) -> AppResult<Json<Vec<PayrollResponse>>> {
     validasi::validasi_generate_payroll(&body.periode)?;
-    let repo = PayrollRepository::new(st.db.clone());
-    let aktif = KaryawanRepository::new(st.db.clone()).list_aktif().await?;
-    for k in &aktif {
-        if repo.exists(k.id, &body.periode).await? { continue; }
-        let h = hitung_payroll(k.gaji_pokok);
-        repo.create(k.id, &body.periode, k.gaji_pokok, h.tunjangan, h.bpjs_kesehatan, h.bpjs_ketenagakerjaan, h.pph21, h.gaji_bersih, &k.nama, &k.divisi, &k.jabatan).await?;
-    }
+    let rows = generate_payroll(&st.db, &body.periode, body.paksa_bulan_terakhir.unwrap_or(false)).await?;
     let mut out = Vec::new();
-    for p in repo.list(Some(&body.periode)).await? { out.push(resp(&st, p).await); }
+    for p in rows { out.push(resp(&st, p).await); }
     Ok(Json(out))
 }
 
@@ -60,4 +81,70 @@ pub async fn update_status(State(st): State<AppState>, _u: AuthUser, Path(raw): 
     let repo = PayrollRepository::new(st.db.clone());
     let p = repo.update_status(id, &body.status).await?.ok_or_else(|| AppError::not_found("payroll tidak ditemukan"))?;
     Ok(Json(resp(&st, p).await))
+}
+
+// ---------- Ekspor CSV ----------
+
+fn csv_escape(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
+}
+
+async fn baris_periode(st: &AppState, periode: &str) -> AppResult<Vec<PayrollResponse>> {
+    validasi::validasi_periode(periode, "periode")?;
+    let repo = PayrollRepository::new(st.db.clone());
+    let mut out = Vec::new();
+    for p in repo.list(Some(periode)).await? { out.push(resp(st, p).await); }
+    Ok(out)
+}
+
+/// Register payroll satu periode (semua kolom utama + total beban).
+pub async fn export_register(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<impl IntoResponse> {
+    let periode = q.periode.as_deref().unwrap_or("");
+    let rows = baris_periode(&st, periode).await?;
+    let mut csv = String::from("id,karyawan_id,karyawan_nama,divisi,jabatan,periode,gaji_pokok,total_penghasilan,bruto_pajak,bpjs_kesehatan_karyawan,bpjs_ketenagakerjaan_karyawan,pph21,gaji_bersih,total_beban_perusahaan,status_ptkp,kategori_ter,tarif_ter,status\n");
+    for r in &rows {
+        csv.push_str(&format!("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            r.id, r.karyawan_id, csv_escape(&r.karyawan_nama), csv_escape(&r.divisi), csv_escape(&r.jabatan),
+            r.periode, r.gaji_pokok, r.tunjangan, r.bruto_pajak, r.bpjs_kesehatan, r.bpjs_ketenagakerjaan,
+            r.pph21, r.gaji_bersih, r.total_beban_perusahaan,
+            r.status_ptkp.clone().unwrap_or_default(), r.kategori_ter.clone().unwrap_or_default(),
+            r.tarif_ter.map(|t| t.to_string()).unwrap_or_default(), r.status));
+    }
+    Ok((StatusCode::OK, [(header::CONTENT_TYPE, "text/csv; charset=utf-8")], csv))
+}
+
+/// Daftar PPh 21 satu periode — bahan rekap formulir 1721 (bukan
+/// e-Bupot resmi; lihat README).
+pub async fn export_pph(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<impl IntoResponse> {
+    let periode = q.periode.as_deref().unwrap_or("");
+    let rows = baris_periode(&st, periode).await?;
+    let mut csv = String::from("karyawan_id,karyawan_nama,periode,status_ptkp,kategori_ter,tarif_ter,bruto_pajak,pph21\n");
+    for r in &rows {
+        csv.push_str(&format!("{},{},{},{},{},{},{},{}\n",
+            r.karyawan_id, csv_escape(&r.karyawan_nama), r.periode,
+            r.status_ptkp.clone().unwrap_or_default(), r.kategori_ter.clone().unwrap_or_default(),
+            r.tarif_ter.map(|t| t.to_string()).unwrap_or_default(), r.bruto_pajak, r.pph21));
+    }
+    Ok((StatusCode::OK, [(header::CONTENT_TYPE, "text/csv; charset=utf-8")], csv))
+}
+
+/// Daftar iuran BPJS satu periode per program — diambil dari
+/// rincian snapshot payroll_detail agar per programnya persis
+/// seperti slip (bukan dihitung ulang).
+pub async fn export_bpjs(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<impl IntoResponse> {
+    let periode = q.periode.as_deref().unwrap_or("");
+    let rows = baris_periode(&st, periode).await?;
+    let ambil = |r: &PayrollResponse, nama: &str| -> i64 {
+        r.detail.iter().filter(|d| d.nama == nama).map(|d| d.jumlah).sum()
+    };
+    let mut csv = String::from("karyawan_id,karyawan_nama,periode,kesehatan_perusahaan,kesehatan_karyawan,jht_perusahaan,jht_karyawan,jkk_perusahaan,jkm_perusahaan,jp_perusahaan,jp_karyawan\n");
+    for r in &rows {
+        csv.push_str(&format!("{},{},{},{},{},{},{},{},{},{},{}\n",
+            r.karyawan_id, csv_escape(&r.karyawan_nama), r.periode,
+            ambil(r, "Iuran BPJS Kesehatan (perusahaan)"), ambil(r, "Iuran BPJS Kesehatan (karyawan)"),
+            ambil(r, "Iuran JHT (perusahaan)"), ambil(r, "Iuran JHT (karyawan)"),
+            ambil(r, "Premi JKK (perusahaan)"), ambil(r, "Premi JKM (perusahaan)"),
+            ambil(r, "Iuran JP (perusahaan)"), ambil(r, "Iuran JP (karyawan)")));
+    }
+    Ok((StatusCode::OK, [(header::CONTENT_TYPE, "text/csv; charset=utf-8")], csv))
 }

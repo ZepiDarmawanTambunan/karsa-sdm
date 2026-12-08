@@ -10,6 +10,11 @@ pub mod payroll;
 pub mod pengguna;
 pub mod perjalanan;
 pub mod rekrutmen;
+pub mod parameter;
+pub mod komponen;
+pub mod lembur;
+pub mod kalender;
+pub mod kontrak;
 
 use crate::repositories::KaryawanRepository;
 use crate::AppState;

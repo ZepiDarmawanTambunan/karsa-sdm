@@ -41,6 +41,15 @@ pub struct KaryawanInput {
     pub nama: String, pub email: String, pub telepon: Option<String>,
     pub divisi: String, pub jabatan: String, pub status: Option<String>,
     pub tanggal_masuk: String, pub gaji_pokok: i64,
+    // Kolom payroll resmi & persetujuan berjenjang (migrasi 008/012).
+    // Semua opsional agar klien lama tetap sah: status_ptkp kosong
+    // berarti bawaan "TK/0"; ikut_bpjs_* kosong berarti ikut (true);
+    // atasan_id null berarti tanpa atasan (pengajuan langsung ke HR).
+    pub status_ptkp: Option<String>, pub npwp: Option<String>,
+    pub kelas_risiko_jkk: Option<i32>,
+    pub ikut_bpjs_kes: Option<bool>, pub ikut_bpjs_tk: Option<bool>,
+    pub nama_bank: Option<String>, pub rekening_bank: Option<String>,
+    pub atasan_id: Option<i32>,
 }
 pub type KaryawanResponse = crate::entities::karyawan::Model;
 
@@ -80,11 +89,27 @@ pub struct RekapItem { pub status: String, pub jumlah: i64 }
 pub struct CutiResponse {
     pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub jenis: String,
     pub tanggal_mulai: String, pub tanggal_selesai: String, pub alasan: String, pub status: String,
+    // Label ramah status berjenjang ("Menunggu Atasan", "Menunggu HR",
+    // "Disetujui", ...) + tautan master jenis cuti & jumlah hari kerja
+    // terhitung (migrasi 010/012).
+    pub status_label: String, pub jenis_cuti_id: Option<i32>, pub jumlah_hari: Option<f64>,
 }
 #[derive(Deserialize)]
-pub struct CutiInput { pub karyawan_id: i32, pub jenis: String, pub tanggal_mulai: String, pub tanggal_selesai: String, pub alasan: Option<String> }
+pub struct CutiInput {
+    pub karyawan_id: i32, pub jenis: String, pub tanggal_mulai: String, pub tanggal_selesai: String,
+    pub alasan: Option<String>,
+    // Master jenis cuti (migrasi 010): bila diisi, nama jenis diambil
+    // dari master (kolom jenis tetap disimpan sebagai teks snapshot).
+    pub jenis_cuti_id: Option<i32>,
+}
 #[derive(Deserialize)]
 pub struct StatusInput { pub status: String }
+/// Aksi persetujuan pengajuan (cuti/lembur/perjalanan): status yang
+/// diminta klien adalah AKSI ("Disetujui"/"Ditolak"/"Dibatalkan");
+/// status tersimpan dihitung alur berjenjang di Service. jam_realisasi
+/// khusus lembur: jam aktual yang dikonfirmasi penyetuju final.
+#[derive(Deserialize)]
+pub struct PengajuanStatusInput { pub status: String, pub jam_realisasi: Option<f64> }
 
 // ---------- Perjalanan Dinas (migrasi 006) ----------
 // total_biaya tidak diterima dari klien: dihitung server dari tiga
@@ -94,7 +119,7 @@ pub struct PerjalananResponse {
     pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub jabatan: String,
     pub tujuan: String, pub keperluan: String, pub tanggal_berangkat: String, pub tanggal_kembali: String,
     pub jumlah_hari: i64, pub biaya_transport: i64, pub biaya_penginapan: i64, pub uang_harian: i64,
-    pub total_biaya: i64, pub status: String, pub dibuat_pada: String,
+    pub total_biaya: i64, pub status: String, pub status_label: String, pub dibuat_pada: String,
 }
 #[derive(Deserialize)]
 pub struct PerjalananInput {
@@ -105,13 +130,28 @@ pub struct PerjalananInput {
 
 // ---------- Payroll ----------
 #[derive(Serialize)]
+pub struct PayrollDetailItem {
+    pub id: i32, pub nama: String, pub jenis: String, pub jumlah: i64,
+    pub urutan: i32, pub keterangan: Option<String>,
+}
+#[derive(Serialize)]
 pub struct PayrollResponse {
     pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String, pub jabatan: String, pub periode: String,
     pub gaji_pokok: i64, pub tunjangan: i64, pub bpjs_kesehatan: i64, pub bpjs_ketenagakerjaan: i64,
     pub pph21: i64, pub gaji_bersih: i64, pub status: String,
+    // Kolom payroll resmi (migrasi 008) + rincian baris untuk slip.
+    pub bruto_pajak: i64, pub total_beban_perusahaan: i64,
+    pub status_ptkp: Option<String>, pub kategori_ter: Option<String>, pub tarif_ter: Option<f64>,
+    pub bulan_terakhir: bool, pub versi_parameter: Option<String>,
+    pub detail: Vec<PayrollDetailItem>,
 }
 #[derive(Deserialize)]
-pub struct GenerateInput { pub periode: String }
+pub struct GenerateInput {
+    pub periode: String,
+    // Paksa perhitungan bulan terakhir (rekonsiliasi tahunan Pasal 17)
+    // untuk generate ini — bawaan: hanya periode Desember.
+    pub paksa_bulan_terakhir: Option<bool>,
+}
 
 // ---------- Rekrutmen ----------
 #[derive(Serialize)]
@@ -167,4 +207,118 @@ pub struct DashboardResponse {
     pub pengajuan_menunggu_jumlah: i64, pub grafik_kehadiran: Vec<GrafikItem>,
     pub onboarding: Vec<OnboardingItem>, pub persetujuan_menunggu: Vec<CutiResponse>,
     pub jadwal_wawancara: Vec<JadwalItem>,
+    // Widget pengingat kontrak (migrasi 011): kontrak Berjalan yang
+    // berakhir dalam 30 hari ke depan (termasuk yang sudah lewat).
+    pub kontrak_segera_berakhir: Vec<KontrakResponse>,
+}
+
+// ---------- Parameter Sistem (migrasi 007) ----------
+#[derive(Serialize)]
+pub struct ParameterResponse {
+    pub id: i32, pub kunci: String, pub nilai: String, pub satuan: String,
+    pub kelompok: String, pub label: String, pub jenis: String,
+    pub nilai_regulasi: Option<String>, pub sumber_regulasi: Option<String>,
+    pub min_sah: Option<f64>, pub maks_sah: Option<f64>,
+    pub berlaku_mulai: String, pub alasan: Option<String>,
+    pub diubah_oleh_nama: Option<String>, pub dibuat_pada: String,
+    /// True bila jenis REGULASI dan nilai efektif != nilai regulasi.
+    pub menyimpang_regulasi: bool,
+}
+#[derive(Deserialize)]
+pub struct ParameterUpdateInput {
+    pub nilai: String,
+    // Bawaan: hari ini. Boleh tanggal lampau (berlaku surut) — dicatat
+    // apa adanya; perhitungan memakai versi yang berlaku pada periode.
+    pub berlaku_mulai: Option<String>,
+    pub alasan: String,
+}
+#[derive(Serialize)]
+pub struct ReferensiPajakResponse {
+    pub ptkp: Vec<crate::entities::ref_ptkp::Model>,
+    pub pasal17: Vec<crate::entities::ref_tarif_pasal17::Model>,
+    pub ter: Vec<crate::entities::ref_tarif_ter::Model>,
+}
+
+// ---------- Komponen Gaji (migrasi 008) ----------
+pub type KomponenGajiResponse = crate::entities::komponen_gaji::Model;
+#[derive(Deserialize)]
+pub struct KomponenGajiInput {
+    pub nama: String, pub jenis: String, pub basis: String,
+    pub nilai_persen: Option<f64>, pub nilai_nominal: Option<i64>,
+    pub kena_pajak: Option<bool>, pub masuk_dasar_bpjs: Option<bool>, pub tetap: Option<bool>,
+}
+#[derive(Serialize)]
+pub struct PenugasanKomponenResponse {
+    pub id: i32, pub karyawan_id: i32, pub komponen_id: i32, pub komponen_nama: String,
+    pub jenis: String, pub basis: String,
+    pub nilai_persen: Option<f64>, pub nilai_nominal: Option<i64>,
+    pub nilai_persen_override: Option<f64>, pub nilai_nominal_override: Option<i64>,
+    pub kena_pajak: bool, pub masuk_dasar_bpjs: bool, pub tetap: bool, pub aktif: bool,
+}
+#[derive(Deserialize)]
+pub struct PenugasanKomponenInput {
+    pub komponen_id: i32,
+    pub nilai_persen_override: Option<f64>, pub nilai_nominal_override: Option<i64>,
+}
+
+// ---------- Lembur (migrasi 009) ----------
+#[derive(Serialize)]
+pub struct LemburSegmenItem { pub pengali: f64, pub jam: f64, pub jumlah: i64 }
+#[derive(Serialize)]
+pub struct LemburResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub tanggal: String, pub jam_mulai: String, pub jam_selesai: String,
+    pub jenis: String, pub alasan: String, pub status: String, pub status_label: String,
+    pub total_jam: f64, pub upah_sejam: i64, pub dasar_upah: i64, pub total_upah: i64,
+    pub pola: Option<String>, pub masuk_payroll: bool, pub payroll_id: Option<i32>,
+    pub segmen: Vec<LemburSegmenItem>, pub dibuat_pada: String,
+    /// Peringatan batas lembur (parameter maks per hari/minggu) —
+    /// dihitung saat dibaca untuk baris yang masih menunggu.
+    pub peringatan: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct LemburInput {
+    pub karyawan_id: i32, pub tanggal: String, pub jam_mulai: String, pub jam_selesai: String,
+    pub jenis: String, pub alasan: Option<String>,
+}
+
+// ---------- Kalender & Jenis Cuti (migrasi 010) ----------
+pub type HariLiburResponse = crate::entities::hari_libur::Model;
+#[derive(Deserialize)]
+pub struct HariLiburInput {
+    pub tanggal: String, pub nama: String, pub jenis: String, pub sumber: Option<String>,
+}
+pub type JenisCutiResponse = crate::entities::jenis_cuti::Model;
+#[derive(Serialize)]
+pub struct SaldoCutiResponse {
+    pub id: i32, pub karyawan_id: i32, pub jenis_cuti_id: i32,
+    pub jenis_kode: String, pub jenis_nama: String, pub tahun: i32,
+    pub kuota_awal: f64, pub dibawa: f64, pub terpakai: f64, pub sisa: f64,
+}
+
+// ---------- Kontrak Kerja (migrasi 011) ----------
+#[derive(Serialize)]
+pub struct KontrakResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub jabatan: String, pub jenis: String, pub nomor_kontrak: String,
+    pub tanggal_mulai: String, pub tanggal_selesai: Option<String>,
+    pub masa_percobaan_bulan: Option<i32>, pub gaji_pokok: i64,
+    pub status: String, pub kontrak_sebelumnya_id: Option<i32>,
+    pub kompensasi: Option<i64>, pub estimasi_kompensasi: i64,
+    pub sisa_hari: Option<i64>, pub catatan: Option<String>, pub dibuat_pada: String,
+}
+#[derive(Deserialize)]
+pub struct KontrakInput {
+    pub karyawan_id: i32, pub jenis: String, pub nomor_kontrak: String,
+    pub tanggal_mulai: String, pub tanggal_selesai: Option<String>,
+    pub masa_percobaan_bulan: Option<i32>, pub catatan: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct KontrakPerpanjangInput {
+    // Tanggal selesai kontrak BARU (wajib untuk PKWT). Kontrak baru
+    // mulai sehari setelah kontrak lama selesai.
+    pub tanggal_selesai_baru: String,
+    // Nomor kontrak baru; bawaan: nomor lama + "-P".
+    pub nomor_kontrak_baru: Option<String>,
+    pub catatan: Option<String>,
 }

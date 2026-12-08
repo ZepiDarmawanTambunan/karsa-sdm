@@ -73,7 +73,46 @@ pub fn build_app(state: AppState) -> Router {
         .route("/perjalanan/:id/status", put(handlers::perjalanan::update_status))
         .route("/payroll", get(handlers::payroll::list))
         .route("/payroll/generate", post(handlers::payroll::generate))
+        // Ekspor CSV payroll (register / PPh 21 / iuran BPJS) —
+        // rute statis SEBELUM /payroll/:id.
+        .route("/payroll/ekspor", get(handlers::payroll::export_register))
+        .route("/payroll/ekspor-pph", get(handlers::payroll::export_pph))
+        .route("/payroll/ekspor-bpjs", get(handlers::payroll::export_bpjs))
+        .route("/payroll/:id", get(handlers::payroll::get_one))
         .route("/payroll/:id/status", put(handlers::payroll::update_status))
+        // Pengaturan parameter berversi (migrasi 007): baca untuk
+        // semua login; ubah HANYA Admin HR (versi baru, bukan timpa).
+        .route("/parameter", get(handlers::parameter::list))
+        .route("/parameter/riwayat", get(handlers::parameter::riwayat))
+        .route("/parameter/referensi", get(handlers::parameter::referensi))
+        .route("/parameter/:kunci", put(handlers::parameter::update))
+        // Komponen gaji & penugasannya (migrasi 008): definisi DATA,
+        // dinonaktifkan bukan dihapus (DELETE -> 405).
+        .route("/komponen-gaji", get(handlers::komponen::list).post(handlers::komponen::create))
+        .route("/komponen-gaji/:id", put(handlers::komponen::update)
+            .delete(handlers::komponen::hapus_tidak_didukung))
+        .route("/komponen-gaji/:id/status", put(handlers::komponen::update_status))
+        .route("/komponen-gaji/penugasan/:id/status", put(handlers::komponen::status_penugasan))
+        .route("/karyawan/:id/komponen", get(handlers::komponen::list_penugasan).post(handlers::komponen::upsert_penugasan))
+        // Lembur (migrasi 009): DELETE -> 405 (gunakan Ditolak/Dibatalkan).
+        .route("/lembur", get(handlers::lembur::list).post(handlers::lembur::create))
+        .route("/lembur/:id", get(handlers::lembur::get_one).delete(handlers::lembur::hapus_tidak_didukung))
+        .route("/lembur/:id/status", put(handlers::lembur::update_status))
+        // Kalender libur & master cuti (migrasi 010): libur dikelola
+        // Admin HR/Manajer, dinonaktifkan bukan dihapus (405).
+        .route("/kalender/libur", get(handlers::kalender::list_libur).post(handlers::kalender::create_libur))
+        .route("/kalender/libur/:id", put(handlers::kalender::update_libur)
+            .delete(handlers::kalender::hapus_libur_tidak_didukung))
+        .route("/kalender/libur/:id/status", put(handlers::kalender::status_libur))
+        .route("/jenis-cuti", get(handlers::kalender::list_jenis))
+        .route("/karyawan/:id/saldo-cuti", get(handlers::kalender::list_saldo))
+        // Kontrak kerja (migrasi 011): DELETE -> 405.
+        .route("/kontrak", get(handlers::kontrak::list).post(handlers::kontrak::create))
+        .route("/kontrak/segera-berakhir", get(handlers::kontrak::segera_berakhir))
+        .route("/kontrak/:id", get(handlers::kontrak::get_one)
+            .delete(handlers::kontrak::hapus_tidak_didukung))
+        .route("/kontrak/:id/status", put(handlers::kontrak::update_status))
+        .route("/kontrak/:id/perpanjang", post(handlers::kontrak::perpanjang))
         .route("/lowongan", get(handlers::rekrutmen::list_lowongan).post(handlers::rekrutmen::create_lowongan))
         .route("/lowongan/:id", axum::routing::put(handlers::rekrutmen::update_lowongan))
         .route("/kandidat", get(handlers::rekrutmen::list_kandidat).post(handlers::rekrutmen::create_kandidat))
@@ -121,5 +160,10 @@ pub async fn init_app(database_url: &str, jwt_secret: String) -> Router {
     // Seed jam kerja idempotent tersendiri: DB lama yang ter-upgrade
     // (sudah berisi user) tetap mendapat pola tetap + shift bawaan.
     services::seed::seed_jam_kerja(db.clone()).await.expect("seed jam kerja gagal");
+    // Seed referensi pengembangan Indonesia (migrasi 007-012):
+    // parameter bawaan, tabel referensi pajak, master jenis cuti,
+    // hari libur 2026, pemetaan data lama, dan data contoh testing —
+    // semuanya idempotent per tabel/kuncinya sendiri.
+    services::seed_referensi::seed_semua(db.clone()).await.expect("seed referensi gagal");
     build_app(AppState { db, jwt_secret, upload_dir })
 }
