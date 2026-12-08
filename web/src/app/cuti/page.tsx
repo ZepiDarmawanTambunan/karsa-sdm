@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
 import DokumenPanel from "@/components/DokumenPanel";
-import { api, asList, downloadWithAuth, errMsg, KATEGORI_CUTI, type Dokumen, type Karyawan, type PengajuanCuti } from "@/lib/api";
+import { api, asList, downloadWithAuth, errMsg, KATEGORI_CUTI, type Dokumen, type JenisCuti, type Karyawan, type PengajuanCuti, type SaldoCuti } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
 /** Durasi inklusif dalam hari dari tanggal mulai s/d selesai (YYYY-MM-DD). */
@@ -24,7 +24,9 @@ export default function CutiPage() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [form, setForm] = useState({ karyawan_id: 0, jenis: "Cuti Tahunan", tanggal_mulai: "", tanggal_selesai: "", alasan: "" });
+  const [jenisCutiList, setJenisCutiList] = useState<JenisCuti[]>([]);
+  const [saldoList, setSaldoList] = useState<SaldoCuti[]>([]);
+  const [form, setForm] = useState<{ karyawan_id: number; jenis: string; jenis_cuti_id: number | null; tanggal_mulai: string; tanggal_selesai: string; alasan: string }>({ karyawan_id: 0, jenis: "Cuti Tahunan", jenis_cuti_id: null, tanggal_mulai: "", tanggal_selesai: "", alasan: "" });
   const [showForm, setShowForm] = useState(false);
 
   const load = useCallback(async () => {
@@ -34,6 +36,10 @@ export default function CutiPage() {
       setList(cutiList);
       const ks = asList<Karyawan>(await api.get("/karyawan"));
       setKaryawan(ks);
+      try {
+        const jc = asList<JenisCuti>(await api.get("/jenis-cuti"));
+        setJenisCutiList(jc.filter((j) => j.aktif));
+      } catch { /* master jenis cuti gagal: formulir tetap bisa memakai nama jenis yang ada */ }
       setForm((f) => ({ ...f, karyawan_id: f.karyawan_id || (ks[0]?.id ?? 0) }));
       setError("");
       // Jumlah lampiran aktif per pengajuan (untuk penanda & lencana Sakit).
@@ -48,6 +54,19 @@ export default function CutiPage() {
     } catch (e) { setError(errMsg(e)); }
   }, [status]);
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!form.karyawan_id) { setSaldoList([]); return; }
+    let batal = false;
+    (async () => {
+      try {
+        const tahun = new Date().getFullYear();
+        const s = asList<SaldoCuti>(await api.get(`/karyawan/${form.karyawan_id}/saldo-cuti?tahun=${tahun}`));
+        if (!batal) setSaldoList(s);
+      } catch { if (!batal) setSaldoList([]); }
+    })();
+    return () => { batal = true; };
+  }, [form.karyawan_id]);
 
   async function ajukan(e: React.FormEvent) {
     e.preventDefault();
@@ -89,10 +108,18 @@ export default function CutiPage() {
                   {karyawan.map((k) => <option key={k.id} value={k.id}>{k.nama}{k.status === "Nonaktif" ? " (Nonaktif)" : ""}</option>)}
                 </select>
               </div>
-              <div><label>Jenis</label>
-                <select value={form.jenis} onChange={(e) => setForm({ ...form, jenis: e.target.value })}>
-                  <option>Cuti Tahunan</option><option>Sakit</option><option>Izin</option><option>Cuti Melahirkan</option><option>Lainnya</option>
+              <div><label>Jenis Cuti</label>
+                <select value={form.jenis_cuti_id ?? ""} onChange={(e) => {
+                  const jc = jenisCutiList.find((j) => j.id === Number(e.target.value));
+                  setForm({ ...form, jenis_cuti_id: jc ? jc.id : null, jenis: jc ? jc.nama : form.jenis });
+                }}>
+                  <option value="">— Pilih jenis cuti —</option>
+                  {jenisCutiList.map((j) => <option key={j.id} value={j.id}>{j.nama}</option>)}
                 </select>
+                {(() => {
+                  const saldo = saldoList.find((s) => s.jenis_cuti_id === form.jenis_cuti_id);
+                  return saldo ? <div style={{ marginTop: 6, fontSize: 13, fontWeight: 700 }}>Sisa saldo {saldo.jenis_nama}: {saldo.sisa} dari {saldo.kuota_awal + (saldo.dibawa || 0)} (terpakai {saldo.terpakai})</div> : form.jenis_cuti_id ? <div style={{ marginTop: 6, fontSize: 13 }}>Saldo untuk jenis ini tidak tercatat / tanpa kuota.</div> : null;
+                })()}
               </div>
               <div><label>Tanggal Mulai</label><input type="date" required value={form.tanggal_mulai} onChange={(e) => setForm({ ...form, tanggal_mulai: e.target.value })} /></div>
               <div><label>Tanggal Selesai</label><input type="date" required value={form.tanggal_selesai} onChange={(e) => setForm({ ...form, tanggal_selesai: e.target.value })} /></div>
@@ -134,7 +161,7 @@ export default function CutiPage() {
                   <tr key={c.id}>
                     <td><b>{c.karyawan_nama || `#${c.karyawan_id}`}</b></td><td>{c.divisi || "—"}</td><td>{c.jenis}</td>
                     <td>{c.tanggal_mulai}</td><td>{c.tanggal_selesai}</td><td>{c.alasan}</td>
-                    <td><span className={`chip ${c.status === "Disetujui" ? "disetujui" : c.status === "Ditolak" ? "ditolak" : "menunggu"}`}>{c.status}</span></td>
+                    <td><span className={`chip ${c.status === "Disetujui" ? "disetujui" : c.status === "Ditolak" ? "ditolak" : "menunggu"}`}>{c.status_label || c.status}</span>{c.jumlah_hari != null && <div style={{ fontSize: 12, marginTop: 4 }}>{c.jumlah_hari} hari</div>}</td>
                     <td>
                       <div>📎 {jumlahLampiran === undefined ? "…" : `${jumlahLampiran} lampiran`}</div>
                       <div className="rowflex" style={{ marginTop: 6 }}>

@@ -159,7 +159,7 @@ export default function PerjalananPage() {
                       Harian: {rupiah(p.uang_harian)} x {p.jumlah_hari}
                     </td>
                     <td><b>{rupiah(p.total_biaya)}</b></td>
-                    <td><span className={`chip ${p.status === "Disetujui" ? "disetujui" : p.status === "Ditolak" ? "ditolak" : "menunggu"}`}>{p.status}</span></td>
+                    <td><span className={`chip ${p.status === "Disetujui" ? "disetujui" : p.status === "Ditolak" ? "ditolak" : "menunggu"}`}>{p.status_label || p.status}</span></td>
                     <td>
                       <div>📎 {jumlahLampiran === undefined ? "…" : `${jumlahLampiran} lampiran`}</div>
                       <div className="rowflex" style={{ marginTop: 6 }}>

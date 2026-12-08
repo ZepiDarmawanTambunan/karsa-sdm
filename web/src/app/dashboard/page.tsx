@@ -103,6 +103,22 @@ export default function DashboardPage() {
             </div>
 
             <div className="card">
+              <h2 style={{ marginTop: 0 }}>Kontrak Akan Berakhir</h2>
+              {asList(data.kontrak_segera_berakhir || []).length === 0 ? <div className="empty">Tidak ada kontrak yang akan berakhir dalam 30 hari.</div> :
+                (data.kontrak_segera_berakhir || []).map((k) => (
+                  <div key={k.id} style={{ borderBottom: "1.5px solid rgba(59,35,20,.18)", padding: "10px 0" }}>
+                    <b>{k.karyawan_nama}</b> — {k.nomor_kontrak} ({k.jenis})
+                    <div style={{ fontSize: 13 }}>Berakhir: {k.tanggal_selesai || "—"}</div>
+                    <div style={{ marginTop: 6 }}>
+                      {k.sisa_hari != null && k.sisa_hari <= 7 ? <span className="chip ditolak">H-7 • {k.sisa_hari} hari lagi</span>
+                        : k.sisa_hari != null && k.sisa_hari <= 30 ? <span className="chip menunggu">H-30 • {k.sisa_hari} hari lagi</span>
+                        : k.sisa_hari != null ? <span className="chip default">{k.sisa_hari} hari lagi</span> : null}
+                    </div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="card">
               <h2 style={{ marginTop: 0 }}>Jadwal Wawancara</h2>
               {asList(data.jadwal_wawancara).length === 0 ? <div className="empty">Tidak ada wawancara terjadwal.</div> :
                 data.jadwal_wawancara.map((w) => (

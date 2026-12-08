@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
-import { api, asList, errMsg, rupiah, type Payroll } from "@/lib/api";
+import { api, asList, downloadWithAuth, errMsg, rupiah, type Payroll } from "@/lib/api";
 
 export default function PayrollPage() {
   const now = new Date();
@@ -9,7 +10,6 @@ export default function PayrollPage() {
   const [list, setList] = useState<Payroll[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [slip, setSlip] = useState<Payroll | null>(null);
 
   const load = useCallback(async () => {
     try { setList(asList<Payroll>(await api.get(`/payroll?periode=${encodeURIComponent(periode)}`))); setError(""); }
@@ -23,6 +23,11 @@ export default function PayrollPage() {
   }
   async function bayar(id: number) {
     try { await api.put(`/payroll/${id}/status`, { status: "Terbayar" }); setNotice("Payroll ditandai terbayar."); load(); }
+    catch (e) { setError(errMsg(e)); }
+  }
+  async function ekspor(jenis: "ekspor" | "ekspor-pph" | "ekspor-bpjs") {
+    const nama = jenis === "ekspor" ? `payroll-register-${periode}.csv` : jenis === "ekspor-pph" ? `payroll-pph21-${periode}.csv` : `payroll-bpjs-${periode}.csv`;
+    try { await downloadWithAuth(`/payroll/${jenis}?periode=${encodeURIComponent(periode)}`, nama); setNotice("Berkas CSV diunduh."); }
     catch (e) { setError(errMsg(e)); }
   }
 
@@ -41,6 +46,9 @@ export default function PayrollPage() {
             <input type="month" value={periode} onChange={(e) => setPeriode(e.target.value)} />
           </div>
           <button className="btn" onClick={generate}>⚙ Generate Payroll</button>
+          <button className="btn ghost" onClick={() => ekspor("ekspor")}>⬇ Ekspor Register</button>
+          <button className="btn ghost" onClick={() => ekspor("ekspor-pph")}>⬇ Ekspor PPh 21</button>
+          <button className="btn ghost" onClick={() => ekspor("ekspor-bpjs")}>⬇ Ekspor BPJS</button>
           <div style={{ marginLeft: "auto", fontWeight: 800 }}>Total Gaji Bersih: {rupiah(totalBersih)}</div>
         </div>
 
@@ -58,7 +66,7 @@ export default function PayrollPage() {
                     <td><span className={`chip ${p.status === "Terbayar" ? "terbayar" : "menunggu"}`}>{p.status}</span></td>
                     <td>
                       <div className="rowflex">
-                        <button className="btn small mustard" onClick={() => setSlip(p)}>Slip</button>
+                        <Link href={`/payroll/${p.id}`} className="btn small mustard">Slip</Link>
                         <button className="btn small olive" disabled={p.status === "Terbayar"} onClick={() => bayar(p.id)}>Tandai Terbayar</button>
                       </div>
                     </td>
@@ -70,34 +78,6 @@ export default function PayrollPage() {
         )}
       </div>
 
-      {slip && (
-        <div className="modal-bg" role="dialog" aria-modal="true">
-          <div className="modal slip">
-            <div style={{ textAlign: "center", borderBottom: "3px double #3B2314", paddingBottom: 10 }}>
-              <h2 style={{ margin: 0 }}>KARSA SDM</h2>
-              <div>SLIP GAJI KARYAWAN — Periode {slip.periode}</div>
-            </div>
-            <table style={{ marginTop: 14 }}>
-              <tbody>
-                <tr><td>Nama Karyawan</td><td><b>{slip.karyawan_nama}</b></td></tr>
-                <tr><td>Divisi</td><td>{slip.divisi}</td></tr>
-                <tr><td>Jabatan</td><td>{slip.jabatan || "—"}</td></tr>
-                <tr><td>Gaji Pokok</td><td>{rupiah(slip.gaji_pokok)}</td></tr>
-                <tr><td>Tunjangan</td><td>{rupiah(slip.tunjangan)}</td></tr>
-                <tr><td>Potongan BPJS Kesehatan</td><td>-{rupiah(slip.bpjs_kesehatan)}</td></tr>
-                <tr><td>Potongan BPJS Ketenagakerjaan</td><td>-{rupiah(slip.bpjs_ketenagakerjaan)}</td></tr>
-                <tr><td>Potongan PPh 21</td><td>-{rupiah(slip.pph21)}</td></tr>
-                <tr><td><b>Gaji Bersih Diterima</b></td><td><b>{rupiah(slip.gaji_bersih)}</b></td></tr>
-                <tr><td>Status Pembayaran</td><td>{slip.status}</td></tr>
-              </tbody>
-            </table>
-            <div className="rowflex no-print" style={{ marginTop: 18 }}>
-              <button className="btn" onClick={() => window.print()}>🖨 Cetak Slip</button>
-              <button className="btn ghost" onClick={() => setSlip(null)}>Tutup</button>
-            </div>
-          </div>
-        </div>
-      )}
     </AppShell>
   );
 }

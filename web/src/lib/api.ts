@@ -184,10 +184,15 @@ export interface DashboardData {
   onboarding: { id: number; nama: string; tahap_persen: number; tugas: string }[];
   persetujuan_menunggu: PengajuanCuti[];
   jadwal_wawancara: { id: number; kandidat_nama: string; posisi: string; waktu: string }[];
+  kontrak_segera_berakhir?: Kontrak[];
 }
 export interface Karyawan {
   id: number; nama: string; email: string; telepon: string; divisi: string;
   jabatan: string; status: string; tanggal_masuk: string; gaji_pokok: number;
+  status_ptkp?: string; npwp?: string | null; kelas_risiko_jkk?: number | null;
+  ikut_bpjs_kes?: boolean; ikut_bpjs_tk?: boolean;
+  nama_bank?: string | null; rekening_bank?: string | null;
+  atasan_id?: number | null; atasan_nama?: string | null;
 }
 export interface Absensi {
   id: number; karyawan_id: number; karyawan_nama: string; divisi: string; tanggal: string;
@@ -210,11 +215,19 @@ export interface Roster {
 export interface PengajuanCuti {
   id: number; karyawan_id?: number; karyawan_nama?: string; divisi?: string; jenis: string;
   tanggal_mulai: string; tanggal_selesai: string; alasan: string; status: string;
+  status_label?: string; jenis_cuti_id?: number | null; jumlah_hari?: number | null;
+}
+export interface PayrollDetail {
+  id: number; nama: string; jenis: string; jumlah: number; urutan: number; keterangan?: string | null;
 }
 export interface Payroll {
-  id: number; karyawan_nama: string; divisi: string; jabatan?: string; periode: string;
+  id: number; karyawan_id?: number; karyawan_nama: string; divisi: string; jabatan?: string; periode: string;
   gaji_pokok: number; tunjangan: number; bpjs_kesehatan: number;
   bpjs_ketenagakerjaan: number; pph21: number; gaji_bersih: number; status: string;
+  bruto_pajak?: number; total_beban_perusahaan?: number;
+  status_ptkp?: string | null; kategori_ter?: string | null; tarif_ter?: number | null;
+  bulan_terakhir?: boolean; versi_parameter?: string | null;
+  detail?: PayrollDetail[];
 }
 export interface Lowongan { id: number; posisi?: string; judul?: string; divisi?: string; status?: string; jumlah_pelamar?: number; jumlah_kandidat?: number }
 export interface Kandidat {
@@ -244,7 +257,59 @@ export interface Perjalanan {
   id: number; karyawan_id: number; karyawan_nama?: string; divisi?: string; jabatan?: string;
   tujuan: string; keperluan: string; tanggal_berangkat: string; tanggal_kembali: string;
   jumlah_hari: number; biaya_transport: number; biaya_penginapan: number; uang_harian: number;
-  total_biaya: number; status: string; dibuat_pada: string;
+  total_biaya: number; status: string; status_label?: string; dibuat_pada: string;
+}
+/** Alias sesuai nama kontrak tugas/backend. */
+export type PerjalananDinas = Perjalanan;
+export interface ParameterItem {
+  id: number; kunci: string; nilai: string; satuan: string; kelompok: string; label: string; jenis: string;
+  nilai_regulasi?: string | null; sumber_regulasi?: string | null;
+  min_sah?: number | null; maks_sah?: number | null;
+  berlaku_mulai: string; alasan?: string | null; diubah_oleh_nama?: string | null; dibuat_pada: string;
+  menyimpang_regulasi: boolean;
+}
+export interface ReferensiPajak {
+  ptkp: { status_ptkp: string; nilai?: number; nilai_tahunan?: number; kategori_ter: string }[];
+  pasal17: { batas_bawah: number; batas_atas?: number | null; tarif_persen: number }[];
+  ter: { kategori: string; batas_bawah: number; batas_atas?: number | null; tarif_persen: number }[];
+}
+export interface KomponenGaji {
+  id: number; nama: string; jenis: string; basis: string;
+  nilai_persen?: number | null; nilai_nominal?: number | null;
+  kena_pajak: boolean; masuk_dasar_bpjs: boolean; tetap: boolean; aktif: boolean;
+}
+export interface PenugasanKomponen {
+  id: number; karyawan_id: number; komponen_id: number; komponen_nama: string; jenis: string; basis?: string;
+  nilai_persen?: number | null; nilai_nominal?: number | null;
+  nilai_persen_override?: number | null; nilai_nominal_override?: number | null;
+  kena_pajak: boolean; masuk_dasar_bpjs: boolean; tetap: boolean; aktif: boolean;
+}
+export interface LemburSegmen { pengali: number; jam: number; jumlah: number }
+export interface Lembur {
+  id: number; karyawan_id: number; karyawan_nama: string; divisi: string;
+  tanggal: string; jam_mulai: string; jam_selesai: string; jenis: string; alasan: string;
+  status: string; status_label: string; total_jam: number; upah_sejam: number; dasar_upah: number; total_upah: number;
+  pola?: string | null; masuk_payroll: boolean; payroll_id?: number | null;
+  segmen: LemburSegmen[]; dibuat_pada: string; peringatan?: string | null;
+}
+export interface HariLibur {
+  id: number; tanggal: string; nama: string; jenis: string; sumber?: string | null; aktif: boolean; dibuat_pada?: string;
+}
+export interface JenisCuti {
+  id: number; kode: string; nama: string; kuota_hari?: number | null; satuan_kuota: string;
+  berbayar: boolean; butuh_lampiran: boolean; kategori_lampiran?: string | null;
+  khusus_gender?: string | null; pengurang_kuota_tahunan: boolean; aktif: boolean; urutan: number;
+}
+export interface SaldoCuti {
+  id: number; karyawan_id: number; jenis_cuti_id: number; jenis_kode: string; jenis_nama: string;
+  tahun: number; kuota_awal: number; dibawa: number; terpakai: number; sisa: number;
+}
+export interface Kontrak {
+  id: number; karyawan_id: number; karyawan_nama: string; divisi: string; jabatan: string;
+  jenis: string; nomor_kontrak: string; tanggal_mulai: string; tanggal_selesai?: string | null;
+  masa_percobaan_bulan?: number | null; gaji_pokok: number; status: string;
+  kontrak_sebelumnya_id?: number | null; kompensasi?: number | null; estimasi_kompensasi: number;
+  sisa_hari?: number | null; catatan?: string | null; dibuat_pada: string;
 }
 export interface Kinerja {
   id: number; karyawan_id?: number; karyawan_nama?: string; divisi?: string; jabatan?: string;

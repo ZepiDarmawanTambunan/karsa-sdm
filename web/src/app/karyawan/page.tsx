@@ -2,14 +2,102 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
 import DokumenPanel from "@/components/DokumenPanel";
-import { api, asList, errMsg, rupiah, KATEGORI_KARYAWAN, type Karyawan } from "@/lib/api";
+import { api, asList, errMsg, rupiah, KATEGORI_KARYAWAN, type Karyawan, type KomponenGaji, type PenugasanKomponen } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
 // Status karyawan adalah ENUM domain tetap (bukan data) — daftar divisi
 // TIDAK lagi hardcode: dimuat dinamis dari GET /karyawan/divisi (distinct
 // divisi yang benar-benar ada di tabel karyawan).
 const STATUS = ["Aktif", "Cuti", "Nonaktif"];
-const EMPTY: Partial<Karyawan> = { nama: "", email: "", telepon: "", divisi: "", jabatan: "", status: "Aktif", tanggal_masuk: "", gaji_pokok: 0 };
+const STATUS_PTKP = ["TK/0","TK/1","TK/2","TK/3","K/0","K/1","K/2","K/3"];
+const EMPTY: Partial<Karyawan> = { nama: "", email: "", telepon: "", divisi: "", jabatan: "", status: "Aktif", tanggal_masuk: "", gaji_pokok: 0, status_ptkp: "TK/0", npwp: "", kelas_risiko_jkk: 1, ikut_bpjs_kes: true, ikut_bpjs_tk: true, nama_bank: "", rekening_bank: "", atasan_id: null };
+
+function KomponenKaryawanPanel({ karyawanId }: { karyawanId: number }) {
+  const [penugasan, setPenugasan] = useState<PenugasanKomponen[]>([]);
+  const [komponen, setKomponen] = useState<KomponenGaji[]>([]);
+  const [pilih, setPilih] = useState(0);
+  const [persenOverride, setPersenOverride] = useState("");
+  const [nominalOverride, setNominalOverride] = useState("");
+  const [err, setErr] = useState("");
+  const [catatan, setCatatan] = useState("");
+  const load = useCallback(async () => {
+    try {
+      setPenugasan(asList<PenugasanKomponen>(await api.get(`/karyawan/${karyawanId}/komponen`)));
+      const ks = asList<KomponenGaji>(await api.get("/komponen-gaji"));
+      setKomponen(ks);
+      setPilih((v) => v || (ks[0]?.id ?? 0));
+    } catch (e) { setErr(errMsg(e)); }
+  }, [karyawanId]);
+  useEffect(() => { load(); }, [load]);
+  async function tugaskan(ev: React.FormEvent) {
+    ev.preventDefault();
+    if (!pilih) { setErr("Pilih komponen gaji dulu."); return; }
+    try {
+      await api.post(`/karyawan/${karyawanId}/komponen`, {
+        komponen_id: pilih,
+        nilai_persen_override: persenOverride === "" ? undefined : Number(persenOverride),
+        nilai_nominal_override: nominalOverride === "" ? undefined : Number(nominalOverride),
+      });
+      setCatatan("Komponen ditugaskan."); setPersenOverride(""); setNominalOverride(""); load();
+    } catch (e) { setErr(errMsg(e)); }
+  }
+  async function nonaktifkanPenugasan(id: number) {
+    try { await api.put(`/komponen-gaji/penugasan/${id}/status`, { aktif: false }); setCatatan("Penugasan dinonaktifkan."); load(); }
+    catch (e) { setErr(errMsg(e)); }
+  }
+  return (
+    <div style={{ marginTop: 22, borderTop: "3px solid #3B2314", paddingTop: 16 }}>
+      <h3 style={{ marginTop: 0 }}>Komponen Gaji</h3>
+      {err && <div className="banner">⚠️ {err}</div>}
+      {catatan && <div className="notice">✅ {catatan}</div>}
+      {penugasan.length === 0 ? <div className="empty">Belum ada komponen yang ditugaskan (selain komponen bawaan sistem bila ada).</div> : (
+        <div style={{ overflowX: "auto" }}><table>
+          <thead><tr><th>Komponen</th><th>Jenis</th><th>Nilai</th><th>Override</th><th>Kena Pajak</th><th>Dasar BPJS</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody>{penugasan.map((pg) => <tr key={pg.id}><td><b>{pg.komponen_nama}</b></td><td>{pg.jenis}</td><td>{pg.nilai_persen != null ? `${pg.nilai_persen}%` : pg.nilai_nominal != null ? rupiah(pg.nilai_nominal) : "—"}</td><td>{pg.nilai_persen_override != null ? `${pg.nilai_persen_override}%` : pg.nilai_nominal_override != null ? rupiah(pg.nilai_nominal_override) : "—"}</td><td>{pg.kena_pajak ? "Ya" : "Tidak"}</td><td>{pg.masuk_dasar_bpjs ? "Ya" : "Tidak"}</td><td><span className={`chip ${pg.aktif ? "aktif" : "nonaktif"}`}>{pg.aktif ? "Aktif" : "Nonaktif"}</span></td><td>{pg.aktif && <button className="btn small brick" type="button" onClick={() => nonaktifkanPenugasan(pg.id)}>Nonaktifkan</button>}</td></tr>)}</tbody>
+        </table></div>
+      )}
+      <form onSubmit={tugaskan}>
+        <div className="formgrid" style={{ marginTop: 12 }}>
+          <div><label>Komponen Gaji</label><select value={pilih} onChange={(e) => setPilih(Number(e.target.value))}>{komponen.map((k) => <option key={k.id} value={k.id}>{k.nama} ({k.jenis}){k.aktif ? "" : " — Nonaktif"}</option>)}</select></div>
+          <div><label>Nilai Persen Override (%)</label><input type="number" step="0.01" value={persenOverride} onChange={(e) => setPersenOverride(e.target.value)} placeholder="Opsional" /></div>
+          <div><label>Nilai Nominal Override (Rp)</label><input type="number" value={nominalOverride} onChange={(e) => setNominalOverride(e.target.value)} placeholder="Opsional" /></div>
+        </div>
+        <div className="rowflex" style={{ marginTop: 12 }}><button className="btn small" type="submit">Tugaskan Komponen</button></div>
+      </form>
+      <details style={{ marginTop: 12 }}>
+        <summary style={{ fontWeight: 800, cursor: "pointer" }}>Kelola Definisi Komponen Gaji</summary>
+        <div style={{ overflowX: "auto", marginTop: 10 }}><table>
+          <thead><tr><th>Nama</th><th>Jenis</th><th>Basis</th><th>Nilai</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody>{komponen.map((k) => <tr key={k.id}><td><b>{k.nama}</b></td><td>{k.jenis}</td><td>{k.basis}</td><td>{k.nilai_persen != null ? `${k.nilai_persen}%` : k.nilai_nominal != null ? rupiah(k.nilai_nominal) : "—"}</td><td><span className={`chip ${k.aktif ? "aktif" : "nonaktif"}`}>{k.aktif ? "Aktif" : "Nonaktif"}</span></td><td><button className="btn small brick" type="button" onClick={async () => { try { await api.put(`/komponen-gaji/${k.id}/status`, { aktif: !k.aktif }); load(); } catch (e) { setErr(errMsg(e)); } }}>{k.aktif ? "Nonaktifkan" : "Aktifkan"}</button></td></tr>)}</tbody>
+        </table></div>
+        <form onSubmit={async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          try {
+            await api.post("/komponen-gaji", {
+              nama: String(fd.get("nama") || ""), jenis: String(fd.get("jenis") || "PENGHASILAN"), basis: String(fd.get("basis") || "NOMINAL"),
+              nilai_persen: fd.get("nilai_persen") ? Number(fd.get("nilai_persen")) : undefined,
+              nilai_nominal: fd.get("nilai_nominal") ? Number(fd.get("nilai_nominal")) : undefined,
+              kena_pajak: fd.get("kena_pajak") === "on", masuk_dasar_bpjs: fd.get("masuk_dasar_bpjs") === "on", tetap: true,
+            });
+            setCatatan("Komponen gaji baru dibuat."); (ev.target as HTMLFormElement).reset(); load();
+          } catch (e) { setErr(errMsg(e)); }
+        }}>
+          <div className="formgrid" style={{ marginTop: 12 }}>
+            <div><label>Nama Komponen Baru</label><input name="nama" required /></div>
+            <div><label>Jenis</label><select name="jenis"><option value="PENGHASILAN">Penghasilan</option><option value="POTONGAN">Potongan</option></select></div>
+            <div><label>Basis</label><select name="basis"><option value="NOMINAL">Nominal</option><option value="PERSEN_POKOK">Persen Gaji Pokok</option><option value="PERSEN_BRUTO">Persen Bruto</option><option value="MANUAL">Manual</option></select></div>
+            <div><label>Nilai Persen (%)</label><input name="nilai_persen" type="number" step="0.01" /></div>
+            <div><label>Nilai Nominal (Rp)</label><input name="nilai_nominal" type="number" /></div>
+            <div><label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" name="kena_pajak" style={{ width: "auto" }} /> Kena Pajak</label><label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" name="masuk_dasar_bpjs" style={{ width: "auto" }} /> Masuk Dasar BPJS</label></div>
+          </div>
+          <div className="rowflex" style={{ marginTop: 12 }}><button className="btn small mustard" type="submit">Buat Komponen</button></div>
+        </form>
+      </details>
+    </div>
+  );
+}
+
 
 export default function KaryawanPage() {
   const user = useAuth((s) => s.user);
@@ -55,7 +143,7 @@ export default function KaryawanPage() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email || "")) { setError("Format email tidak valid (contoh: nama@perusahaan.id)."); return; }
     if (!(form.divisi || "").trim()) { setError("Divisi wajib diisi — pilih dari daftar atau ketik divisi baru."); return; }
     if (Number(form.gaji_pokok || 0) <= 0) { setError("Gaji pokok harus lebih besar dari 0."); return; }
-    const payload = { ...form, gaji_pokok: Number(form.gaji_pokok || 0) };
+    const payload = { ...form, gaji_pokok: Number(form.gaji_pokok || 0), atasan_id: form.atasan_id ? Number(form.atasan_id) : null, kelas_risiko_jkk: form.kelas_risiko_jkk ? Number(form.kelas_risiko_jkk) : undefined, ikut_bpjs_kes: !!form.ikut_bpjs_kes, ikut_bpjs_tk: !!form.ikut_bpjs_tk };
     try {
       if (form.id) { await api.put(`/karyawan/${form.id}`, payload); setNotice("Data karyawan diperbarui."); }
       else { await api.post("/karyawan", payload); setNotice("Karyawan baru ditambahkan."); }
@@ -163,6 +251,27 @@ export default function KaryawanPage() {
                 </div>
                 <div><label>Tanggal Masuk</label><input type="date" required value={form.tanggal_masuk || ""} onChange={(e) => setForm({ ...form, tanggal_masuk: e.target.value })} /></div>
                 <div className="full"><label>Gaji Pokok (Rp)</label><input type="number" min={1} required value={form.gaji_pokok ?? 0} onChange={(e) => setForm({ ...form, gaji_pokok: Number(e.target.value) })} /></div>
+                <div><label>Status PTKP</label>
+                  <select value={form.status_ptkp || "TK/0"} onChange={(e) => setForm({ ...form, status_ptkp: e.target.value })}>
+                    {STATUS_PTKP.map((s) => <option key={s}>{s}</option>)}
+                  </select>
+                </div>
+                <div><label>NPWP</label><input value={form.npwp || ""} onChange={(e) => setForm({ ...form, npwp: e.target.value })} placeholder="Opsional" /></div>
+                <div><label>Kelas Risiko JKK</label>
+                  <select value={form.kelas_risiko_jkk ?? 1} onChange={(e) => setForm({ ...form, kelas_risiko_jkk: Number(e.target.value) })}>
+                    {[1,2,3,4,5].map((n) => <option key={n} value={n}>Kelas {n}</option>)}
+                  </select>
+                </div>
+                <div><label>Atasan Langsung</label>
+                  <select value={form.atasan_id ?? ""} onChange={(e) => setForm({ ...form, atasan_id: e.target.value ? Number(e.target.value) : null })}>
+                    <option value="">— Tanpa atasan (langsung ke HR) —</option>
+                    {list.filter((k) => k.status === "Aktif" && k.id !== form.id).map((k) => <option key={k.id} value={k.id}>{k.nama} ({k.divisi})</option>)}
+                  </select>
+                </div>
+                <div><label>Nama Bank</label><input value={form.nama_bank || ""} onChange={(e) => setForm({ ...form, nama_bank: e.target.value })} placeholder="cth. BCA" /></div>
+                <div><label>Rekening Bank</label><input value={form.rekening_bank || ""} onChange={(e) => setForm({ ...form, rekening_bank: e.target.value })} /></div>
+                <div><label style={{ display: "flex", gap: 8, alignItems: "center", textTransform: "none", letterSpacing: 0, fontSize: 14 }}><input type="checkbox" style={{ width: "auto" }} checked={form.ikut_bpjs_kes ?? true} onChange={(e) => setForm({ ...form, ikut_bpjs_kes: e.target.checked })} /> Ikut BPJS Kesehatan</label></div>
+                <div><label style={{ display: "flex", gap: 8, alignItems: "center", textTransform: "none", letterSpacing: 0, fontSize: 14 }}><input type="checkbox" style={{ width: "auto" }} checked={form.ikut_bpjs_tk ?? true} onChange={(e) => setForm({ ...form, ikut_bpjs_tk: e.target.checked })} /> Ikut BPJS Ketenagakerjaan</label></div>
               </div>
               <div className="rowflex" style={{ marginTop: 16 }}>
                 <button className="btn" type="submit">Simpan</button>
@@ -171,6 +280,7 @@ export default function KaryawanPage() {
             </form>
             {/* Dokumen hanya untuk karyawan yang sudah tersimpan (mode edit);
                 panel ditaruh di luar <form> karyawan agar form unggahnya tidak bersarang. */}
+            {form.id ? <KomponenKaryawanPanel karyawanId={form.id} /> : null}
             {form.id ? (
               <DokumenPanel
                 pemilikTipe="KARYAWAN"

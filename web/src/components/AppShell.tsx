@@ -10,7 +10,10 @@ const NAV = [
   { href: "/karyawan", label: "Karyawan", ico: "👥" },
   { href: "/absensi", label: "Absensi", ico: "🕐" },
   { href: "/cuti", label: "Cuti & Izin", ico: "🌴" },
+  { href: "/lembur", label: "Lembur", ico: "🌙" },
   { href: "/perjalanan", label: "Perjalanan Dinas", ico: "🧳" },
+  { href: "/kontrak", label: "Kontrak", ico: "📜" },
+  { href: "/kalender", label: "Kalender", ico: "📅" },
   { href: "/payroll", label: "Payroll", ico: "💰" },
   { href: "/rekrutmen", label: "Rekrutmen", ico: "🎯" },
   { href: "/kinerja", label: "Kinerja", ico: "⭐" },
@@ -20,6 +23,7 @@ const NAV = [
 // backend tetap penegak sebenarnya (peran lain menerima 403).
 const NAV_ADMIN = [
   { href: "/pengguna", label: "Pengguna", ico: "🔑" },
+  { href: "/parameter", label: "Parameter", ico: "⚙️" },
 ];
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
