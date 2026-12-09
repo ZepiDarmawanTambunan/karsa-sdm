@@ -52,6 +52,13 @@ pub fn build_app(state: AppState) -> Router {
         .route("/absensi/checkin", post(handlers::absensi::checkin))
         .route("/absensi/checkout", post(handlers::absensi::checkout))
         .route("/absensi/rekap", get(handlers::absensi::rekap))
+        // Absensi ONLINE foto + GPS (migrasi 023): self-service
+        // khusus akun Karyawan untuk dirinya sendiri (multipart;
+        // DefaultBodyLimit dimatikan seperti route unggahan lain —
+        // batas 5 MB ditegakkan handler saat streaming).
+        .route("/absensi/masuk-online", post(handlers::absensi::masuk_online).layer(DefaultBodyLimit::disable()))
+        .route("/absensi/keluar-online", post(handlers::absensi::keluar_online).layer(DefaultBodyLimit::disable()))
+        .route("/absensi/:id/foto/:jenis", get(handlers::absensi::foto))
         // Jam kerja (fixed + shift) & roster — migrasi 004.
         .route("/jam-kerja", get(handlers::jam_kerja::list_pola).post(handlers::jam_kerja::create_pola))
         .route("/jam-kerja/:id", put(handlers::jam_kerja::update_pola))

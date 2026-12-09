@@ -82,6 +82,11 @@ const PARAM_BAWAAN: &[DefParam] = &[
     DefParam { kunci: "kantor.lat", nilai: "0", satuan: "KOORDINAT", kelompok: "Lainnya", label: "Lokasi kantor — garis lintang (latitude)", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan"), min: Some(-90.0), maks: Some(90.0) },
     DefParam { kunci: "kantor.long", nilai: "0", satuan: "KOORDINAT", kelompok: "Lainnya", label: "Lokasi kantor — garis bujur (longitude)", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan"), min: Some(-180.0), maks: Some(180.0) },
     DefParam { kunci: "kantor.radius_meter", nilai: "0", satuan: "METER", kelompok: "Lainnya", label: "Lokasi kantor — radius check-in (meter); 0 = fitur lokasi mati", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan"), min: Some(0.0), maks: Some(100000.0) },
+    // Absensi online (migrasi 023): foto kamera wajib dilampirkan
+    // pada absen masuk/keluar online. Nilai 1 = wajib (bawaan);
+    // Admin HR dapat mematikannya (0) untuk perangkat tanpa kamera
+    // — absensi online tetap diterima, foto dicatat kosong.
+    DefParam { kunci: "absensi.foto_wajib", nilai: "1", satuan: "YA/TIDAK", kelompok: "Lainnya", label: "Absensi online — foto wajib (1 = wajib, 0 = boleh tanpa foto)", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan"), min: Some(0.0), maks: Some(1.0) },
 ];
 
 /// Tabel TER: per kategori, daftar (batas_atas inklusif, tarif %);

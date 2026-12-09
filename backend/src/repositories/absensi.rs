@@ -61,6 +61,39 @@ impl AbsensiRepository {
     pub async fn find_by_id(&self, id: i32) -> Result<Option<absensi::Model>, DbErr> {
         absensi::Entity::find_by_id(id).one(&self.db).await
     }
+    /// Isi absen MASUK pada baris yang SUDAH ada tetapi belum punya
+    /// jam masuk (mis. baris "Alpa" bawaan seed atau baris kosong
+    /// buatan sistem): dipakai absensi online agar satu hari tetap
+    /// satu baris. Snapshot jadwal hanya ditimpa bila pemanggil
+    /// memberi jadwal baru (baris lama tanpa snapshot).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn isi_masuk(&self, id: i32, jam_masuk: &str, status: &str, jadwal: Option<(&str, &str, &str)>, keterangan: Option<&str>) -> Result<Option<absensi::Model>, DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(None) };
+        let mut a: absensi::ActiveModel = m.into();
+        a.jam_masuk = Set(Some(jam_masuk.to_string()));
+        a.status = Set(status.to_string());
+        if let Some((n, jm, jk)) = jadwal {
+            a.jadwal_nama_snapshot = Set(Some(n.to_string()));
+            a.jadwal_masuk_snapshot = Set(Some(jm.to_string()));
+            a.jadwal_keluar_snapshot = Set(Some(jk.to_string()));
+        }
+        if keterangan.is_some() { a.keterangan = Set(keterangan.map(|s| s.to_string())); }
+        Ok(Some(a.update(&self.db).await?))
+    }
+    /// Simpan path foto absen masuk (migrasi 023) pada baris ini.
+    pub async fn set_foto_masuk(&self, id: i32, path: &str) -> Result<Option<absensi::Model>, DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(None) };
+        let mut a: absensi::ActiveModel = m.into();
+        a.foto_masuk = Set(Some(path.to_string()));
+        Ok(Some(a.update(&self.db).await?))
+    }
+    /// Simpan path foto absen keluar (migrasi 023) pada baris ini.
+    pub async fn set_foto_keluar(&self, id: i32, path: &str) -> Result<Option<absensi::Model>, DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(None) };
+        let mut a: absensi::ActiveModel = m.into();
+        a.foto_keluar = Set(Some(path.to_string()));
+        Ok(Some(a.update(&self.db).await?))
+    }
     /// Isi snapshot lokasi check-in (migrasi 013) pada baris yang
     /// baru dibuat: koordinat perangkat (bila ada), jarak terhitung
     /// dari titik kantor, dan penandanya. Check-in tidak pernah

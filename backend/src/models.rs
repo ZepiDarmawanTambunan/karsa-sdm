@@ -70,6 +70,10 @@ pub struct AbsensiResponse {
     // Snapshot lokasi check-in (migrasi 013).
     pub lokasi_lat: Option<f64>, pub lokasi_long: Option<f64>,
     pub jarak_meter: Option<f64>, pub penanda_lokasi: Option<String>,
+    // URL relatif foto absensi online (migrasi 023) — path fisik
+    // TIDAK PERNAH keluar; klien mengambil berkas lewat URL ini
+    // dengan token (GET /absensi/:id/foto/masuk|keluar).
+    pub foto_masuk_url: Option<String>, pub foto_keluar_url: Option<String>,
 }
 /// Body check-in: karyawan + koordinat perangkat OPSIONAL. Tanpa
 /// koordinat (izin ditolak / geolocation tak tersedia) check-in

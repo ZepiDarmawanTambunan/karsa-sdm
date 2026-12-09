@@ -4,9 +4,15 @@ use crate::handlers::nama_karyawan;
 use crate::models::{AbsensiResponse, KaryawanIdInput, RekapItem};
 use crate::error::{ValidJson, ValidQuery};
 use crate::repositories::{AbsensiRepository, JamKerjaRepository, KaryawanRepository, RosterRepository};
-use crate::services::jadwal;
+use crate::services::{jadwal, validasi};
 use crate::AppState;
-use axum::{extract::State, Json};
+use axum::{
+    body::Body,
+    extract::{Multipart, Path, State},
+    http::{header, StatusCode},
+    response::Response,
+    Json,
+};
 use chrono::{Datelike, Duration, Local};
 use serde::Deserialize;
 
@@ -26,6 +32,8 @@ async fn resp(st: &AppState, r: crate::entities::absensi::Model) -> AbsensiRespo
         jadwal_keluar: r.jadwal_keluar_snapshot, keterangan: r.keterangan,
         lokasi_lat: r.lokasi_lat, lokasi_long: r.lokasi_long,
         jarak_meter: r.jarak_meter, penanda_lokasi: r.penanda_lokasi,
+        foto_masuk_url: r.foto_masuk.as_ref().map(|_| format!("/absensi/{}/foto/masuk", r.id)),
+        foto_keluar_url: r.foto_keluar.as_ref().map(|_| format!("/absensi/{}/foto/keluar", r.id)),
     }
 }
 
@@ -103,13 +111,20 @@ pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): 
         body.karyawan_id, &tanggal, Some(jam), None, status, 0.0, &k.nama, &k.divisi,
         Some((&berlaku.nama, &berlaku.jam_masuk, &berlaku.jam_keluar)), keterangan,
     ).await?;
-    // Lokasi check-in (migrasi 013, OPSIONAL & tidak memblokir):
-    // hanya diproses bila parameter kantor terisi. Tanpa koordinat
-    // dari perangkat -> TANPA_LOKASI; check-in tetap berhasil.
-    let lat_p = crate::services::parameter::nilai_teks(&st.db, "kantor.lat", &tanggal).await.ok().filter(|s| !s.trim().is_empty());
-    let long_p = crate::services::parameter::nilai_teks(&st.db, "kantor.long", &tanggal).await.ok().filter(|s| !s.trim().is_empty());
-    let radius_p = crate::services::parameter::nilai_teks(&st.db, "kantor.radius_meter", &tanggal).await.ok().filter(|s| !s.trim().is_empty());
-    // Radius <= 0 berarti fitur lokasi MATI (bawaan parameter).
+    let r = proses_lokasi(&st, &repo, r, body.lat, body.long, &tanggal).await;
+    Ok(Json(resp(&st, r).await))
+}
+
+/// Proses snapshot lokasi (migrasi 013, OPSIONAL & tidak pernah
+/// memblokir): hanya berjalan bila parameter kantor.lat/long/
+/// radius_meter terisi dan radius > 0 (radius <= 0 = fitur MATI).
+/// Dengan koordinat perangkat -> jarak haversine + penanda
+/// DALAM_RADIUS/LUAR_RADIUS; tanpa koordinat -> TANPA_LOKASI.
+/// Mengembalikan baris terbaru (baris asal bila fitur mati/gagal).
+async fn proses_lokasi(st: &AppState, repo: &AbsensiRepository, r: crate::entities::absensi::Model, lat: Option<f64>, long: Option<f64>, tanggal: &str) -> crate::entities::absensi::Model {
+    let lat_p = crate::services::parameter::nilai_teks(&st.db, "kantor.lat", tanggal).await.ok().filter(|s| !s.trim().is_empty());
+    let long_p = crate::services::parameter::nilai_teks(&st.db, "kantor.long", tanggal).await.ok().filter(|s| !s.trim().is_empty());
+    let radius_p = crate::services::parameter::nilai_teks(&st.db, "kantor.radius_meter", tanggal).await.ok().filter(|s| !s.trim().is_empty());
     let titik: Option<(f64, f64, f64)> = match (lat_p, long_p, radius_p) {
         (Some(a), Some(o), Some(r)) => match (a.parse::<f64>(), o.parse::<f64>(), r.parse::<f64>()) {
             (Ok(a), Ok(o), Ok(r)) if r > 0.0 => Some((a, o, r)),
@@ -118,18 +133,18 @@ pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): 
         _ => None,
     };
     if let Some((klat, klong, radius)) = titik {
-        let (jarak, penanda) = match (body.lat, body.long) {
-            (Some(lat), Some(long)) => {
-                let j = haversine_m(klat, klong, lat, long);
+        let (jarak, penanda) = match (lat, long) {
+            (Some(la), Some(lo)) => {
+                let j = haversine_m(klat, klong, la, lo);
                 (Some(j), if j <= radius { "DALAM_RADIUS" } else { "LUAR_RADIUS" })
             }
             _ => (None, "TANPA_LOKASI"),
         };
-        if let Ok(Some(r2)) = repo.set_lokasi(r.id, body.lat, body.long, jarak, Some(penanda)).await {
-            return Ok(Json(resp(&st, r2).await));
+        if let Ok(Some(r2)) = repo.set_lokasi(r.id, lat, long, jarak, Some(penanda)).await {
+            return r2;
         }
     }
-    Ok(Json(resp(&st, r).await))
+    r
 }
 
 pub async fn checkout(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KaryawanIdInput>) -> AppResult<Json<AbsensiResponse>> {
@@ -175,6 +190,297 @@ fn jadwal_lintas(r: &crate::entities::absensi::Model) -> bool {
         (Some(m), Some(k)) => jadwal::menit(k) <= jadwal::menit(m),
         _ => false,
     }
+}
+
+// ---------- Absensi ONLINE: foto + GPS (migrasi 023) ----------
+//
+// Endpoint SELF-SERVICE: POST /absensi/masuk-online dan
+// POST /absensi/keluar-online (multipart: foto [wajib, kecuali
+// parameter absensi.foto_wajib dimatikan Admin HR], lat & long
+// [opsional]). Endpoint ini TIDAK menerima karyawan_id — baris
+// selalu milik karyawan yang tertaut ke akun pemanggil, dan hanya
+// peran Karyawan yang boleh memakainya. Admin HR/Manajer tetap
+// memakai pencatatan manual (/absensi/checkin & /checkout) untuk
+// keadaan darurat. Foto disimpan di folder unggahan dengan nama
+// UUID di subfolder "absensi/" dan path-nya dicatat di baris
+// absensi (foto_masuk/foto_keluar) — BUKAN tabel dokumen, jadi
+// tidak tampil di Arsip Dokumen. Pengambilan foto lewat
+// GET /absensi/:id/foto/masuk|keluar dengan otorisasi.
+
+/// Batas total body multipart absensi online (selaras dokumen).
+const MAKS_TOTAL_BODY_ONLINE: usize = 25 * 1024 * 1024;
+
+/// Petakan galat multipart ke format error tunggal (selaras
+/// handlers::dokumen): 413 bawaan -> PayloadTooLarge; sisanya 400.
+fn petakan_multipart_online(e: axum::extract::multipart::MultipartError) -> AppError {
+    eprintln!("[karsa-api] multipart absensi online ditolak: {e}");
+    if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        AppError::PayloadTooLarge("ukuran berkas melebihi batas maksimal 5 MB".into())
+    } else {
+        AppError::bad("isi multipart tidak valid: kirim field berkas 'foto' dan field teks 'lat'/'long' bila ada")
+    }
+}
+
+/// Karyawan pemilik absensi online = karyawan yang tertaut ke akun
+/// pemanggil. Hanya peran Karyawan; akun tanpa tautan -> 403.
+fn karyawan_pemanggil(user: &AuthUser) -> AppResult<i32> {
+    if user.peran != "Karyawan" {
+        return Err(AppError::Forbidden("absensi online hanya untuk akun Karyawan; Admin HR/Manajer memakai pencatatan manual".into()));
+    }
+    user.karyawan_id.ok_or_else(|| AppError::Forbidden("akun Anda tidak tertaut ke data karyawan; hubungi Admin HR".into()))
+}
+
+/// Apakah foto wajib untuk absensi online hari ini (parameter
+/// absensi.foto_wajib, bawaan 1 = wajib). Parameter tak terbaca
+/// -> dianggap wajib (pilihan aman).
+async fn foto_wajib(st: &AppState, tanggal: &str) -> bool {
+    crate::services::parameter::nilai_f64(&st.db, "absensi.foto_wajib", tanggal).await
+        .map(|v| v >= 0.5).unwrap_or(true)
+}
+
+struct MasukanOnline {
+    foto: Option<Vec<u8>>,
+    lat: Option<f64>,
+    long: Option<f64>,
+}
+
+/// Baca multipart absensi online secara STREAMING per chunk:
+/// field berkas "foto" (berhenti dibaca > 5 MB -> 413) dan field
+/// teks "lat"/"long" (harus angka dalam rentang koordinat sah).
+async fn baca_multipart_online(mut multipart: Multipart) -> AppResult<MasukanOnline> {
+    let mut foto: Option<Vec<u8>> = None;
+    let mut lat: Option<f64> = None;
+    let mut long: Option<f64> = None;
+    let mut total: usize = 0;
+    while let Some(mut field) = multipart.next_field().await.map_err(petakan_multipart_online)? {
+        let nama = field.name().unwrap_or("").to_string();
+        let mut isi: Vec<u8> = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(petakan_multipart_online)? {
+            total += chunk.len();
+            if total > MAKS_TOTAL_BODY_ONLINE {
+                return Err(AppError::PayloadTooLarge("ukuran total unggahan melebihi batas maksimal 25 MB".into()));
+            }
+            if nama == "foto" {
+                if isi.len() + chunk.len() > validasi::MAKS_UKURAN_DOKUMEN {
+                    return Err(AppError::PayloadTooLarge("ukuran foto melebihi batas maksimal 5 MB".into()));
+                }
+                isi.extend_from_slice(&chunk);
+            } else if nama == "lat" || nama == "long" {
+                isi.extend_from_slice(&chunk);
+            }
+            // Field lain (termasuk karyawan_id kiriman klien):
+            // dihitung ke total, isinya SENGAJA diabaikan — absensi
+            // online selalu untuk pemanggil sendiri.
+        }
+        match nama.as_str() {
+            "foto" => foto = Some(isi),
+            "lat" | "long" => {
+                let teks = String::from_utf8(isi)
+                    .map_err(|_| AppError::bad(format!("field '{nama}' harus berupa angka")))?;
+                let teks = teks.trim();
+                if !teks.is_empty() {
+                    let v: f64 = teks.parse()
+                        .map_err(|_| AppError::bad(format!("field '{nama}' harus berupa angka")))?;
+                    let (min, maks) = if nama == "lat" { (-90.0, 90.0) } else { (-180.0, 180.0) };
+                    if !v.is_finite() || v < min || v > maks {
+                        return Err(AppError::bad(format!("field '{nama}' di luar rentang koordinat yang sah")));
+                    }
+                    if nama == "lat" { lat = Some(v) } else { long = Some(v) }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(f) = &foto {
+        if f.is_empty() { return Err(AppError::bad("berkas foto tidak boleh kosong")); }
+    }
+    Ok(MasukanOnline { foto, lat, long })
+}
+
+/// Validasi foto absensi dari MAGIC BYTES: hanya JPEG/PNG asli.
+/// Mengembalikan ekstensi kanonik ("jpg"/"png") atau 415.
+fn validasi_foto(bytes: &[u8]) -> AppResult<&'static str> {
+    match validasi::deteksi_tipe(bytes) {
+        Some(("image/jpeg", ext)) => Ok(ext),
+        Some(("image/png", ext)) => Ok(ext),
+        _ => Err(AppError::UnsupportedMediaType("foto harus berupa gambar JPEG atau PNG asli dari kamera".into())),
+    }
+}
+
+/// Simpan foto absensi ke folder unggahan (subfolder "absensi/",
+/// nama UUID + ekstensi dari magic bytes). Mengembalikan path
+/// relatif yang dicatat di baris absensi.
+async fn simpan_foto(st: &AppState, bytes: &[u8]) -> AppResult<String> {
+    let ekstensi = validasi_foto(bytes)?;
+    let relatif = format!("absensi/{}.{}", uuid::Uuid::new_v4(), ekstensi);
+    let tujuan = std::path::Path::new(&st.upload_dir).join(&relatif);
+    if let Some(induk) = tujuan.parent() {
+        tokio::fs::create_dir_all(induk).await
+            .map_err(|e| AppError::Internal(format!("folder unggahan absensi tidak dapat dibuat: {e}")))?;
+    }
+    tokio::fs::write(&tujuan, bytes).await
+        .map_err(|e| AppError::Internal(format!("foto absensi gagal disimpan: {e}")))?;
+    Ok(relatif)
+}
+
+/// Persiapan bersama masuk/keluar online: peran & tautan akun,
+/// karyawan pemanggil (404/Nonaktif), dan aturan foto wajib.
+async fn siapkan_online(st: &AppState, user: &AuthUser, masukan: &MasukanOnline, tanggal: &str) -> AppResult<crate::entities::karyawan::Model> {
+    let karyawan_id = karyawan_pemanggil(user)?;
+    let k = KaryawanRepository::new(st.db.clone()).find_by_id(karyawan_id).await?
+        .ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
+    if k.status == "Nonaktif" {
+        return Err(AppError::bad("karyawan berstatus Nonaktif tidak dapat absen; hubungi Admin HR"));
+    }
+    if foto_wajib(st, tanggal).await && masukan.foto.is_none() {
+        return Err(AppError::bad("foto wajib dilampirkan untuk absensi online; aktifkan kamera perangkat Anda"));
+    }
+    if let Some(f) = &masukan.foto { validasi_foto(f)?; }
+    Ok(k)
+}
+
+pub async fn masuk_online(State(st): State<AppState>, user: AuthUser, multipart: Multipart) -> AppResult<Json<AbsensiResponse>> {
+    let masukan = baca_multipart_online(multipart).await?;
+    let now = Local::now();
+    let tanggal = now.format("%Y-%m-%d").to_string();
+    let jam = now.format("%H:%M").to_string();
+    let k = siapkan_online(&st, &user, &masukan, &tanggal).await?;
+    let repo = AbsensiRepository::new(st.db.clone());
+    // Satu hari satu baris: baris dengan jam masuk terisi = duplikat
+    // -> 409 CONFLICT (beda dengan check-in manual yang idempoten
+    // mengembalikan baris lama; absensi online adalah bukti
+    // kehadiran berkamera sehingga pengiriman ulang ditolak tegas).
+    let berlaku = resolusi_untuk(&st, k.id, &tanggal, now.date_naive()).await?;
+    let status = jadwal::status_checkin(&jam, &berlaku);
+    let keterangan = if berlaku.di_luar_hari_kerja {
+        Some("Di luar hari kerja (pola tetap)")
+    } else { None };
+    let r = match repo.find_by_karyawan_tanggal(k.id, &tanggal).await? {
+        Some(existing) if existing.jam_masuk.is_some() => {
+            return Err(AppError::conflict(format!(
+                "Anda sudah absen masuk hari ini ({}); absen masuk ganda tidak dicatat",
+                existing.jam_masuk.clone().unwrap_or_default())));
+        }
+        Some(existing) if existing.status == "Izin" || existing.status == "Dinas" => {
+            return Err(AppError::conflict(format!(
+                "hari ini sudah tercatat {}; absen masuk online tidak dapat dicatat", existing.status)));
+        }
+        Some(existing) => {
+            // Baris kosong (mis. "Alpa" bawaan seed): isi baris itu,
+            // jangan buat baris kedua untuk hari yang sama.
+            let jadwal_opt = if existing.jadwal_nama_snapshot.is_none() {
+                Some((berlaku.nama.as_str(), berlaku.jam_masuk.as_str(), berlaku.jam_keluar.as_str()))
+            } else { None };
+            repo.isi_masuk(existing.id, &jam, status, jadwal_opt, keterangan).await?
+                .ok_or_else(|| AppError::not_found("absensi tidak ditemukan"))?
+        }
+        None => repo.create_berjadwal(
+            k.id, &tanggal, Some(jam), None, status, 0.0, &k.nama, &k.divisi,
+            Some((&berlaku.nama, &berlaku.jam_masuk, &berlaku.jam_keluar)), keterangan,
+        ).await?,
+    };
+    let r = match &masukan.foto {
+        Some(bytes) => {
+            let path = simpan_foto(&st, bytes).await?;
+            repo.set_foto_masuk(r.id, &path).await?.unwrap_or(r)
+        }
+        None => r,
+    };
+    let r = proses_lokasi(&st, &repo, r, masukan.lat, masukan.long, &tanggal).await;
+    Ok(Json(resp(&st, r).await))
+}
+
+pub async fn keluar_online(State(st): State<AppState>, user: AuthUser, multipart: Multipart) -> AppResult<Json<AbsensiResponse>> {
+    let masukan = baca_multipart_online(multipart).await?;
+    let now = Local::now();
+    let tanggal = now.format("%Y-%m-%d").to_string();
+    let jam = now.format("%H:%M").to_string();
+    let k = siapkan_online(&st, &user, &masukan, &tanggal).await?;
+    let repo = AbsensiRepository::new(st.db.clone());
+    // Baris hari ini yang sudah masuk & belum keluar didahulukan.
+    // Bila belum ada, baris KEMARIN yang belum keluar dan jadwalnya
+    // lintas tengah malam ditutup pagi ini (selaras check-out
+    // manual). Sudah keluar -> 409; belum masuk sama sekali -> 404.
+    let mut berikutnya = false;
+    let existing = match repo.find_by_karyawan_tanggal(k.id, &tanggal).await? {
+        Some(r) if r.jam_keluar.is_some() => {
+            return Err(AppError::conflict("Anda sudah absen keluar hari ini; absen keluar ganda tidak dicatat"));
+        }
+        Some(r) if r.jam_masuk.is_some() => Some(r),
+        _ => {
+            let kemarin = (now.date_naive() - Duration::days(1)).format("%Y-%m-%d").to_string();
+            match repo.find_by_karyawan_tanggal(k.id, &kemarin).await? {
+                Some(r) if r.jam_masuk.is_some() && r.jam_keluar.is_none() && jadwal_lintas(&r) => { berikutnya = true; Some(r) }
+                _ => None,
+            }
+        }
+    };
+    let existing = existing.ok_or_else(|| AppError::not_found("belum ada absen masuk hari ini; lakukan absen masuk dulu"))?;
+    // Jam pulang tidak boleh lebih awal dari jam masuk (baris hari
+    // yang sama; baris lintas malam memang menyeberang tanggal).
+    if !berikutnya {
+        if let Some(jm) = &existing.jam_masuk {
+            if jam < *jm {
+                return Err(AppError::bad("jam absen keluar tidak boleh lebih awal dari jam absen masuk"));
+            }
+        }
+    }
+    // Lembur dihitung dari SNAPSHOT jadwal baris ini (selaras
+    // check-out manual).
+    let masuk_snap = existing.jadwal_masuk_snapshot.clone().unwrap_or_else(|| "08:00".to_string());
+    let keluar_snap = existing.jadwal_keluar_snapshot.clone().unwrap_or_else(|| "17:00".to_string());
+    let lintas = jadwal::menit(&keluar_snap) <= jadwal::menit(&masuk_snap);
+    let lembur = jadwal::hitung_lembur_jam(&masuk_snap, &keluar_snap, lintas, &jam, berikutnya);
+    let r = repo.checkout(existing.id, &jam, lembur).await?
+        .ok_or_else(|| AppError::not_found("absensi tidak ditemukan; lakukan absen masuk dulu"))?;
+    let r = match &masukan.foto {
+        Some(bytes) => {
+            let path = simpan_foto(&st, bytes).await?;
+            repo.set_foto_keluar(r.id, &path).await?.unwrap_or(r)
+        }
+        None => r,
+    };
+    // Lokasi absen keluar hanya mengisi snapshot lokasi bila baris
+    // belum punya penanda (snapshot utama tetap milik absen masuk).
+    let r = if r.penanda_lokasi.is_none() {
+        proses_lokasi(&st, &repo, r, masukan.lat, masukan.long, &tanggal).await
+    } else { r };
+    Ok(Json(resp(&st, r).await))
+}
+
+/// Ambil berkas foto absensi: GET /absensi/:id/foto/masuk|keluar.
+/// Boleh: pemilik sendiri, atasan langsungnya, Admin HR, Manajer.
+/// Karyawan lain -> 403. Path fisik tidak pernah terekspos: yang
+/// dipakai adalah path relatif yang tercatat di baris absensi.
+pub async fn foto(State(st): State<AppState>, user: AuthUser, Path((raw_id, jenis)): Path<(String, String)>) -> AppResult<Response> {
+    let id = validasi::parse_id(&raw_id, "id absensi")?;
+    if jenis != "masuk" && jenis != "keluar" {
+        return Err(AppError::bad("jenis foto tidak valid; gunakan 'masuk' atau 'keluar'"));
+    }
+    let repo = AbsensiRepository::new(st.db.clone());
+    let row = repo.find_by_id(id).await?
+        .ok_or_else(|| AppError::not_found("absensi tidak ditemukan"))?;
+    let relatif = if jenis == "masuk" { row.foto_masuk.clone() } else { row.foto_keluar.clone() }
+        .ok_or_else(|| AppError::not_found("foto absensi tidak ditemukan"))?;
+    let boleh = user.peran == "Admin HR" || user.peran == "Manajer"
+        || user.karyawan_id == Some(row.karyawan_id)
+        || match KaryawanRepository::new(st.db.clone()).find_by_id(row.karyawan_id).await? {
+            Some(k) => k.atasan_id.is_some() && k.atasan_id == user.karyawan_id,
+            None => false,
+        };
+    if !boleh {
+        return Err(AppError::Forbidden("Anda tidak berhak melihat foto absensi ini".into()));
+    }
+    let path = std::path::Path::new(&st.upload_dir).join(&relatif);
+    let bytes = tokio::fs::read(&path).await
+        .map_err(|e| AppError::Internal(format!("berkas foto absensi hilang di disk: {e}")))?;
+    let mime = if relatif.ends_with(".png") { "image/png" } else { "image/jpeg" };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"foto-absensi-{id}-{jenis}\""))
+        .body(Body::from(bytes))
+        .map_err(|e| AppError::Internal(format!("respons foto gagal dibangun: {e}")))
 }
 
 /// Ringkasan per status untuk minggu berjalan (Senin s/d hari ini).

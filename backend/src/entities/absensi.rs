@@ -31,6 +31,12 @@ pub struct Model {
     pub lokasi_long: Option<f64>,
     pub jarak_meter: Option<f64>,
     pub penanda_lokasi: Option<String>,
+    // Path relatif foto absensi ONLINE (migrasi 023): foto kamera
+    // saat absen masuk & absen keluar lewat endpoint self-service.
+    // NULL untuk baris lama/absensi manual, dan untuk absensi
+    // online tanpa foto (parameter absensi.foto_wajib dimatikan).
+    pub foto_masuk: Option<String>,
+    pub foto_keluar: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

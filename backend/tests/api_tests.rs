@@ -2352,3 +2352,231 @@ async fn cabang_crud_filter_dan_dashboard() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(c["aktif"], false);
 }
+
+// ---------- Absensi online foto + GPS (migrasi 023) ----------
+
+/// Berkas JPEG uji: magic bytes FF D8 FF + isi JFIF minimal
+/// (deteksi tipe backend memang dari magic bytes).
+fn jpeg_uji() -> Vec<u8> {
+    vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F',
+         0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9]
+}
+fn png_uji() -> Vec<u8> {
+    vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]
+}
+
+enum BagianForm {
+    Teks(&'static str, String),
+    Berkas(&'static str, &'static str, &'static str, Vec<u8>),
+}
+
+/// Kirim multipart/form-data mentah (untuk endpoint absensi online).
+async fn req_multipart(app: &Router, uri: &str, token: Option<&str>, bagian: Vec<BagianForm>) -> (StatusCode, Value) {
+    let boundary = "----karsa-test-boundary-023";
+    let mut body: Vec<u8> = Vec::new();
+    for b in &bagian {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        match b {
+            BagianForm::Teks(nama, nilai) => {
+                body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{nama}\"\r\n\r\n{nilai}\r\n").as_bytes());
+            }
+            BagianForm::Berkas(nama, nama_file, tipe, isi) => {
+                body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{nama}\"; filename=\"{nama_file}\"\r\nContent-Type: {tipe}\r\n\r\n").as_bytes());
+                body.extend_from_slice(isi);
+                body.extend_from_slice(b"\r\n");
+            }
+        }
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let mut b = Request::builder().method(Method::POST).uri(uri);
+    if let Some(t) = token { b = b.header(header::AUTHORIZATION, format!("Bearer {t}")); }
+    let req = b.header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body)).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// GET biner mentah (untuk endpoint foto absensi).
+async fn req_bytes(app: &Router, uri: &str, token: Option<&str>) -> (StatusCode, Vec<u8>, String) {
+    let mut b = Request::builder().method(Method::GET).uri(uri);
+    if let Some(t) = token { b = b.header(header::AUTHORIZATION, format!("Bearer {t}")); }
+    let resp = app.clone().oneshot(b.body(Body::empty()).unwrap()).await.unwrap();
+    let status = resp.status();
+    let ct = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, bytes.to_vec(), ct)
+}
+
+/// Buat akun login peran Karyawan yang tertaut ke karyawan tertentu.
+async fn buat_akun_karyawan(app: &Router, admin: &str, karyawan_id: i64, nama: &str, email: &str) -> String {
+    let (s, v) = req(app, Method::POST, "/api/pengguna", Some(admin), Some(json!({
+        "nama": nama, "email": email, "password": "sandiuat123", "peran": "Karyawan", "karyawan_id": karyawan_id
+    }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    token(app, email, "sandiuat123").await
+}
+
+async fn aktifkan_lokasi_kantor(app: &Router, admin: &str) {
+    for (kunci, nilai) in [("kantor.lat", "-6.2"), ("kantor.long", "106.8"), ("kantor.radius_meter", "500")] {
+        let (s, v) = req(app, Method::PUT, &format!("/api/parameter/{kunci}"), Some(admin), Some(json!({
+            "nilai": nilai, "alasan": "uji absensi online"
+        }))).await;
+        assert_eq!(s, StatusCode::OK, "{kunci}: {v}");
+    }
+}
+
+#[tokio::test]
+async fn absensi_online_alur_penuh_foto_dan_gps() {
+    let app = test_app("absen_online").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    aktifkan_lokasi_kantor(&app, &admin).await;
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+    let (s, me) = req(&app, Method::GET, "/api/auth/me", Some(&kary), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let dewi_id = me["karyawan_id"].as_i64().unwrap();
+
+    // Absen MASUK online: foto JPEG + koordinat jauh (Bandung) +
+    // field karyawan_id orang lain yang WAJIB diabaikan server.
+    let (s, v) = req_multipart(&app, "/api/absensi/masuk-online", Some(&kary), vec![
+        BagianForm::Berkas("foto", "masuk.jpg", "image/jpeg", jpeg_uji()),
+        BagianForm::Teks("lat", "-6.9".into()),
+        BagianForm::Teks("long", "107.6".into()),
+        BagianForm::Teks("karyawan_id", "1".into()),
+    ]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["karyawan_id"].as_i64(), Some(dewi_id), "baris selalu milik pemanggil: {v}");
+    assert!(v["jam_masuk"].as_str().is_some_and(|j| !j.is_empty()), "{v}");
+    assert_eq!(v["penanda_lokasi"], "LUAR_RADIUS", "{v}");
+    let url_foto = v["foto_masuk_url"].as_str().unwrap().to_string();
+    assert!(url_foto.contains("/foto/masuk"), "{url_foto}");
+
+    // Foto benar-benar tersimpan & dapat diambil Admin (200, bytes sama).
+    let (s, bytes, ct) = req_bytes(&app, &format!("/api{url_foto}"), Some(&admin)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(bytes, jpeg_uji());
+    assert!(ct.contains("image/jpeg"), "{ct}");
+    // Pemilik sendiri boleh mengambil fotonya.
+    let (s, _, _) = req_bytes(&app, &format!("/api{url_foto}"), Some(&kary)).await;
+    assert_eq!(s, StatusCode::OK);
+    // Karyawan LAIN ditolak 403.
+    let lain = buat_karyawan(&app, &admin, "Uji Absen Lain", "uji.absenlain@karsa.id", 6_000_000, json!({})).await;
+    let token_lain = buat_akun_karyawan(&app, &admin, lain["id"].as_i64().unwrap(), "Uji Absen Lain", "uji.absenlain@karsa.id").await;
+    let (s, _, _) = req_bytes(&app, &format!("/api{url_foto}"), Some(&token_lain)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    // Duplikat absen masuk -> 409 CONFLICT format tunggal.
+    let (s, e) = req_multipart(&app, "/api/absensi/masuk-online", Some(&kary), vec![
+        BagianForm::Berkas("foto", "lagi.jpg", "image/jpeg", jpeg_uji()),
+    ]).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{e}");
+    assert_format_error(&e);
+
+    // Absen KELUAR tanpa foto saat foto wajib -> 400.
+    let (s, e) = req_multipart(&app, "/api/absensi/keluar-online", Some(&kary), vec![]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    assert_format_error(&e);
+    // Absen KELUAR dengan foto PNG -> tersimpan, baris lengkap.
+    let (s, v) = req_multipart(&app, "/api/absensi/keluar-online", Some(&kary), vec![
+        BagianForm::Berkas("foto", "keluar.png", "image/png", png_uji()),
+    ]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["jam_keluar"].as_str().is_some_and(|j| !j.is_empty()), "{v}");
+    assert!(v["foto_keluar_url"].as_str().is_some(), "{v}");
+    // Absen keluar ganda -> 409.
+    let (s, _) = req_multipart(&app, "/api/absensi/keluar-online", Some(&kary), vec![
+        BagianForm::Berkas("foto", "keluar2.png", "image/png", png_uji()),
+    ]).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn absensi_online_validasi_penolakan_dan_atasan() {
+    let app = test_app("absen_online_tolak").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    let segar = buat_karyawan(&app, &admin, "Uji Absen Segar", "uji.absensegar@karsa.id", 6_000_000, json!({})).await;
+    let tseg = buat_akun_karyawan(&app, &admin, segar["id"].as_i64().unwrap(), "Uji Absen Segar", "uji.absensegar@karsa.id").await;
+
+    // Foto bukan gambar -> 415 UNSUPPORTED_MEDIA_TYPE.
+    let (s, e) = req_multipart(&app, "/api/absensi/masuk-online", Some(&tseg), vec![
+        BagianForm::Berkas("foto", "teks.txt", "text/plain", b"bukan gambar sama sekali".to_vec()),
+    ]).await;
+    assert_eq!(s, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{e}");
+    assert_format_error(&e);
+    // Tanpa foto saat wajib -> 400.
+    let (s, e) = req_multipart(&app, "/api/absensi/masuk-online", Some(&tseg), vec![]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    assert_format_error(&e);
+    // Keluar sebelum masuk -> ditolak 404.
+    let (s, e) = req_multipart(&app, "/api/absensi/keluar-online", Some(&tseg), vec![
+        BagianForm::Berkas("foto", "k.jpg", "image/jpeg", jpeg_uji()),
+    ]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{e}");
+    assert_format_error(&e);
+    // Admin HR memakai endpoint online -> 403 (bukan self-service).
+    let (s, e) = req_multipart(&app, "/api/absensi/masuk-online", Some(&admin), vec![
+        BagianForm::Berkas("foto", "a.jpg", "image/jpeg", jpeg_uji()),
+    ]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{e}");
+    assert_format_error(&e);
+
+    // Tanpa koordinat (fitur lokasi aktif) -> TANPA_LOKASI, diterima.
+    aktifkan_lokasi_kantor(&app, &admin).await;
+    let (s, v) = req_multipart(&app, "/api/absensi/masuk-online", Some(&tseg), vec![
+        BagianForm::Berkas("foto", "m.jpg", "image/jpeg", jpeg_uji()),
+    ]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["penanda_lokasi"], "TANPA_LOKASI", "{v}");
+    let url_foto = v["foto_masuk_url"].as_str().unwrap().to_string();
+
+    // Atasan langsung (akun Karyawan milik atasan karyawan ini)
+    // boleh melihat foto bawahannya.
+    let atasan = buat_karyawan(&app, &admin, "Uji Atasan Absen", "uji.atasanabsen@karsa.id", 7_000_000, json!({})).await;
+    let bawahan = buat_karyawan(&app, &admin, "Uji Bawahan Absen", "uji.bawahanabsen@karsa.id", 6_000_000,
+        json!({ "atasan_id": atasan["id"] })).await;
+    let tbaw = buat_akun_karyawan(&app, &admin, bawahan["id"].as_i64().unwrap(), "Uji Bawahan Absen", "uji.bawahanabsen@karsa.id").await;
+    let tats = buat_akun_karyawan(&app, &admin, atasan["id"].as_i64().unwrap(), "Uji Atasan Absen", "uji.atasanabsen@karsa.id").await;
+    let (s, v) = req_multipart(&app, "/api/absensi/masuk-online", Some(&tbaw), vec![
+        BagianForm::Berkas("foto", "b.jpg", "image/jpeg", jpeg_uji()),
+    ]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let url_bawahan = v["foto_masuk_url"].as_str().unwrap().to_string();
+    let (s, _, _) = req_bytes(&app, &format!("/api{url_bawahan}"), Some(&tats)).await;
+    assert_eq!(s, StatusCode::OK, "atasan harus boleh melihat foto bawahan");
+    // ...tetapi karyawan tanpa relasi tetap 403 untuk foto segar tadi.
+    let (s, _, _) = req_bytes(&app, &format!("/api{url_foto}"), Some(&tats)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    // Karyawan Nonaktif -> absen online ditolak 400.
+    let nonaktif = buat_karyawan(&app, &admin, "Uji Absen Nonaktif", "uji.absennonaktif@karsa.id", 6_000_000,
+        json!({ "status": "Nonaktif" })).await;
+    let tnon = buat_akun_karyawan(&app, &admin, nonaktif["id"].as_i64().unwrap(), "Uji Absen Nonaktif", "uji.absennonaktif@karsa.id").await;
+    let (s, e) = req_multipart(&app, "/api/absensi/masuk-online", Some(&tnon), vec![
+        BagianForm::Berkas("foto", "n.jpg", "image/jpeg", jpeg_uji()),
+    ]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    assert_format_error(&e);
+}
+
+#[tokio::test]
+async fn absensi_online_saat_foto_tidak_wajib() {
+    let app = test_app("absen_online_opsional").await;
+    let admin = token(&app, "admin@karsa.id", "admin123").await;
+    // Admin HR mematikan parameter absensi.foto_wajib.
+    let (s, v) = req(&app, Method::PUT, "/api/parameter/absensi.foto_wajib", Some(&admin), Some(json!({
+        "nilai": "0", "alasan": "uji perangkat tanpa kamera"
+    }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["nilai"], "0");
+    // Masuk & keluar online TANPA foto diterima; URL foto kosong.
+    let kary = token(&app, "karyawan@karsa.id", "karyawan123").await;
+    let (s, v) = req_multipart(&app, "/api/absensi/masuk-online", Some(&kary), vec![]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["jam_masuk"].as_str().is_some_and(|j| !j.is_empty()), "{v}");
+    assert!(v["foto_masuk_url"].is_null(), "{v}");
+    let (s, v) = req_multipart(&app, "/api/absensi/keluar-online", Some(&kary), vec![]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["jam_keluar"].as_str().is_some_and(|j| !j.is_empty()), "{v}");
+    assert!(v["foto_keluar_url"].is_null(), "{v}");
+}
