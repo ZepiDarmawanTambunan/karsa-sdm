@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
-import { api, asList, errMsg, rupiah, type ParameterItem, type ReferensiPajak, type UpahMinimum } from "@/lib/api";
+import { api, asList, errMsg, rupiah, type Cabang, type ParameterItem, type ReferensiPajak, type UpahMinimum } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
 const LABEL_KELOMPOK: Record<string, string> = {
@@ -11,6 +11,80 @@ const LABEL_KELOMPOK: Record<string, string> = {
   LEMBUR: "Lembur",
   LAINNYA: "Lainnya",
 };
+
+
+/** Master data cabang (migrasi 018) — CRUD Admin HR. Cabang hanya
+ *  label lokasi kerja: TIDAK ada isolasi data antar cabang. */
+function CabangSection({ onError, onNotice }: { onError: (m: string) => void; onNotice: (m: string) => void }) {
+  const [rows, setRows] = useState<Cabang[]>([]);
+  const [edit, setEdit] = useState<Partial<Cabang> | null>(null);
+  const load = useCallback(async () => {
+    try { setRows(asList<Cabang>(await api.get("/cabang"))); } catch (e) { onError(errMsg(e)); }
+  }, [onError]);
+  useEffect(() => { load(); }, [load]);
+  async function simpan(e: React.FormEvent) {
+    e.preventDefault();
+    if (!edit) return;
+    try {
+      if (edit.id) await api.put(`/cabang/${edit.id}`, { nama: edit.nama, kota: edit.kota, alamat: edit.alamat || null });
+      else await api.post("/cabang", { nama: edit.nama, kota: edit.kota, alamat: edit.alamat || null });
+      onNotice("Cabang tersimpan.");
+      setEdit(null);
+      load();
+    } catch (err) { onError(errMsg(err)); }
+  }
+  async function aktif(c: Cabang, a: boolean) {
+    try { await api.put(`/cabang/${c.id}/status`, { aktif: a }); load(); }
+    catch (err) { onError(errMsg(err)); }
+  }
+  return (
+    <div className="card" style={{ marginBottom: 18 }}>
+      <div className="pagehead" style={{ marginBottom: 8 }}>
+        <div>
+          <h2 style={{ margin: 0 }}>Cabang</h2>
+          <p style={{ margin: "4px 0 0", fontSize: 14 }}>Master data lokasi kerja. Cabang hanya label pengelompokan — <b>tidak ada isolasi data</b> antar cabang dan semua peran tetap melihat semuanya (bukan multi-tenant).</p>
+        </div>
+        <button className="btn" onClick={() => setEdit({ nama: "", kota: "", alamat: "" })}>+ Cabang Baru</button>
+      </div>
+      {rows.length === 0 ? <div className="empty">Belum ada cabang.</div> : (
+        <div style={{ overflowX: "auto" }}>
+          <table>
+            <thead><tr><th>Nama</th><th>Kota</th><th>Alamat</th><th>Status</th><th>Aksi</th></tr></thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.id}>
+                  <td><b>{c.nama}</b></td><td>{c.kota}</td><td>{c.alamat || "—"}</td>
+                  <td><span className={`chip ${c.aktif ? "aktif" : "nonaktif"}`}>{c.aktif ? "Aktif" : "Nonaktif"}</span></td>
+                  <td>
+                    <div className="rowflex">
+                      <button className="btn small mustard" onClick={() => setEdit({ ...c })}>Edit</button>
+                      {c.aktif
+                        ? <button className="btn small brick" onClick={() => aktif(c, false)}>Nonaktifkan</button>
+                        : <button className="btn small olive" onClick={() => aktif(c, true)}>Aktifkan</button>}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {edit && (
+        <form onSubmit={simpan} style={{ marginTop: 14 }}>
+          <div className="formgrid">
+            <div><label>Nama Cabang</label><input required value={edit.nama || ""} onChange={(e) => setEdit({ ...edit, nama: e.target.value })} /></div>
+            <div><label>Kota</label><input required value={edit.kota || ""} onChange={(e) => setEdit({ ...edit, kota: e.target.value })} /></div>
+            <div><label>Alamat</label><input value={edit.alamat || ""} onChange={(e) => setEdit({ ...edit, alamat: e.target.value })} /></div>
+          </div>
+          <div className="rowflex" style={{ marginTop: 12 }}>
+            <button className="btn" type="submit">Simpan Cabang</button>
+            <button className="btn ghost" type="button" onClick={() => setEdit(null)}>Batal</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
 
 function UpahMinimumSection({ onError, onNotice }: { onError: (m: string) => void; onNotice: (m: string) => void }) {
   const [rows, setRows] = useState<UpahMinimum[]>([]);
@@ -183,6 +257,7 @@ export default function ParameterPage() {
         </div>
       )}
 
+      <CabangSection onError={setError} onNotice={setNotice} />
       <UpahMinimumSection onError={setError} onNotice={setNotice} />
 
       <div className="card">

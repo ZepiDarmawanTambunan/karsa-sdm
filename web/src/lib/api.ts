@@ -188,6 +188,8 @@ export interface DashboardData {
   sp_aktif?: SuratPeringatan[];
   karyawan_di_bawah_umk?: PeringatanUmk[];
   klaim_menunggu_jumlah?: number;
+  per_cabang?: CabangRingkasan[];
+  sertifikat_mendekati?: Pelatihan[];
 }
 export interface Karyawan {
   id: number; nama: string; email: string; telepon: string; divisi: string;
@@ -197,6 +199,7 @@ export interface Karyawan {
   nama_bank?: string | null; rekening_bank?: string | null;
   atasan_id?: number | null; atasan_nama?: string | null;
   jenis_kelamin?: string | null; provinsi?: string | null; kabupaten_kota?: string | null;
+  cabang_id?: number | null;
 }
 export interface Absensi {
   id: number; karyawan_id: number; karyawan_nama: string; divisi: string; tanggal: string;
@@ -240,7 +243,7 @@ export interface Kandidat {
   id: number; nama: string; email?: string; telepon?: string; posisi?: string;
   lowongan_id?: number; tahap: string;
 }
-export type PemilikDokumen = "KARYAWAN" | "KANDIDAT" | "CUTI" | "DINAS" | "KLAIM";
+export type PemilikDokumen = "KARYAWAN" | "KANDIDAT" | "CUTI" | "DINAS" | "KLAIM" | "PELATIHAN";
 export interface Dokumen {
   id: number; pemilik_tipe: PemilikDokumen; pemilik_id: number; kategori: string;
   nama_asli: string; mime: string; ukuran: number; diupload_oleh: string;
@@ -253,9 +256,10 @@ export const KATEGORI_KANDIDAT = ["CV", "Lainnya"];
 export const KATEGORI_CUTI = ["Surat Dokter", "Bukti Lainnya"];
 export const KATEGORI_DINAS = ["Surat Tugas", "Bukti Transport", "Bukti Penginapan", "Lainnya"];
 export const KATEGORI_KLAIM = ["Bukti Klaim", "Lainnya"];
+export const KATEGORI_PELATIHAN = ["Sertifikat", "Lainnya"];
 /** Segmen path daftar dokumen per tipe pemilik (DINAS -> /perjalanan). */
 const SEGMEN_DOKUMEN: Record<PemilikDokumen, string> = {
-  KARYAWAN: "karyawan", KANDIDAT: "kandidat", CUTI: "cuti", DINAS: "perjalanan", KLAIM: "klaim",
+  KARYAWAN: "karyawan", KANDIDAT: "kandidat", CUTI: "cuti", DINAS: "perjalanan", KLAIM: "klaim", PELATIHAN: "pelatihan",
 };
 export function pathDokumen(pemilikTipe: PemilikDokumen, pemilikId: number): string {
   return `/${SEGMEN_DOKUMEN[pemilikTipe]}/${pemilikId}/dokumen`;
@@ -379,4 +383,54 @@ export function asList<T>(res: unknown): T[] {
   if (res && typeof res === "object" && Array.isArray((res as { data?: unknown }).data))
     return (res as { data: T[] }).data;
   return [];
+}
+
+// ---------- Cabang, THR, pesangon, pelatihan, PDP (migrasi 018-022) ----------
+export interface Cabang {
+  id: number; nama: string; kota: string; alamat?: string | null;
+  aktif: boolean; dibuat_pada: string; diubah_pada: string;
+}
+export interface CabangRingkasan { cabang_id: number | null; nama: string; jumlah: number }
+export interface JadwalThr {
+  id: number; tahun: number; tanggal_bayar: string; keterangan?: string | null;
+  status: string; jumlah_penerima: number; total_nominal: number;
+  dibuat_pada: string; diubah_pada: string; dibayar_pada?: string | null;
+}
+export interface ThrPenerima {
+  id: number; jadwal_id: number; karyawan_id: number; karyawan_nama: string;
+  divisi: string; masa_kerja_bulan: number; upah_sebulan: number;
+  nominal: number; payroll_id?: number | null;
+}
+export interface BandPesangon { id: number; min_bulan: number; max_bulan: number | null; jumlah_bulan: number }
+export interface AlasanPhk {
+  id: number; kode: string; nama: string; pengali_pesangon: number;
+  pengali_upmk: number; keterangan?: string | null; aktif: boolean;
+}
+export interface ReferensiPesangon { band_pesangon: BandPesangon[]; band_upmk: BandPesangon[]; alasan: AlasanPhk[] }
+export interface PesangonHitung {
+  karyawan_id: number; karyawan_nama: string; tanggal_phk: string;
+  alasan_kode: string; alasan_nama: string;
+  pengali_pesangon: number; pengali_upmk: number;
+  masa_kerja_bulan: number; upah_sebulan: number;
+  bulan_pesangon: number; nominal_pesangon: number;
+  bulan_upmk: number; nominal_upmk: number;
+  penggantian_hak: number; total: number;
+}
+export interface Pesangon extends PesangonHitung {
+  id: number; status: string; keterangan?: string | null;
+  dibuat_pada: string; diubah_pada: string;
+}
+export interface Pelatihan {
+  id: number; karyawan_id: number; karyawan_nama: string; divisi: string;
+  nama_pelatihan: string; penyelenggara: string;
+  tanggal_mulai: string; tanggal_selesai: string;
+  nomor_sertifikat?: string | null; berlaku_sampai?: string | null;
+  status_sertifikat: string; keterangan?: string | null;
+  dibuat_pada: string; diubah_pada: string;
+}
+export interface PermintaanPdp {
+  id: number; karyawan_id?: number | null; subjek_nama: string; jenis: string;
+  tanggal: string; keterangan?: string | null; status: string;
+  ditangani_oleh?: string | null; tanggal_selesai?: string | null;
+  dibuat_pada: string; diubah_pada: string;
 }

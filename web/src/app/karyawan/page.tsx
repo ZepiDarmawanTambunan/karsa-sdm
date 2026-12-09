@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
 import DokumenPanel from "@/components/DokumenPanel";
-import { api, asList, downloadWithAuth, errMsg, rupiah, KATEGORI_KARYAWAN, type ImporHasil, type Karyawan, type KomponenGaji, type PenugasanKomponen, type PeringatanUmk, type RiwayatKarier, type SuratPeringatan } from "@/lib/api";
+import { api, asList, downloadWithAuth, errMsg, rupiah, KATEGORI_KARYAWAN, type ImporHasil, type Karyawan, type KomponenGaji, type PenugasanKomponen, type Cabang, type Pelatihan, type PeringatanUmk, type RiwayatKarier, type SuratPeringatan } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
 // Status karyawan adalah ENUM domain tetap (bukan data) — daftar divisi
@@ -225,6 +225,72 @@ function KarierSpPanel({ karyawanId, bisaKelola }: { karyawanId: number; bisaKel
   );
 }
 
+
+/** Panel ringkas pelatihan & sertifikasi karyawan (migrasi 021):
+ *  daftar + tambah cepat; pengelolaan penuh di halaman Pelatihan. */
+function PelatihanPanel({ karyawanId, bisaKelola }: { karyawanId: number; bisaKelola: boolean }) {
+  const [rows, setRows] = useState<Pelatihan[]>([]);
+  const [err, setErr] = useState("");
+  const load = useCallback(async () => {
+    try { setRows(asList<Pelatihan>(await api.get(`/pelatihan?karyawan_id=${karyawanId}`))); }
+    catch (e) { setErr(errMsg(e)); }
+  }, [karyawanId]);
+  useEffect(() => { load(); }, [load]);
+  async function tambah(ev: React.FormEvent<HTMLFormElement>) {
+    ev.preventDefault();
+    const fd = new FormData(ev.currentTarget);
+    try {
+      await api.post("/pelatihan", {
+        karyawan_id: karyawanId,
+        nama_pelatihan: String(fd.get("nama_pelatihan") || ""), penyelenggara: String(fd.get("penyelenggara") || ""),
+        tanggal_mulai: String(fd.get("tanggal_mulai") || ""), tanggal_selesai: String(fd.get("tanggal_selesai") || ""),
+        nomor_sertifikat: String(fd.get("nomor_sertifikat") || "") || null,
+        berlaku_sampai: String(fd.get("berlaku_sampai") || "") || null,
+        keterangan: String(fd.get("keterangan") || "") || null,
+      });
+      ev.currentTarget.reset();
+      load();
+    } catch (e) { setErr(errMsg(e)); }
+  }
+  const label = (s: string) => s === "MENDEKATI_KEDALUWARSA" ? "Mendekati Kedaluwarsa" : s === "KEDALUWARSA" ? "Kedaluwarsa" : "Aktif";
+  return (
+    <div style={{ marginTop: 22 }}>
+      <h3 style={{ marginBottom: 6 }}>Pelatihan & Sertifikasi</h3>
+      {err && <div className="errorbox" style={{ marginBottom: 8 }}>{err}</div>}
+      {rows.length === 0 ? <div className="empty">Belum ada pelatihan tercatat.</div> : (
+        <div style={{ overflowX: "auto" }}>
+          <table>
+            <thead><tr><th>Pelatihan</th><th>Penyelenggara</th><th>Berlaku Sampai</th><th>Status</th></tr></thead>
+            <tbody>
+              {rows.map((p) => (
+                <tr key={p.id}>
+                  <td><b>{p.nama_pelatihan}</b></td><td>{p.penyelenggara}</td>
+                  <td>{p.berlaku_sampai || "—"}</td>
+                  <td><span className={`chip ${p.status_sertifikat === "KEDALUWARSA" ? "ditolak" : p.status_sertifikat === "MENDEKATI_KEDALUWARSA" ? "menunggu" : "disetujui"}`}>{label(p.status_sertifikat)}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {bisaKelola && (
+        <form onSubmit={tambah} style={{ marginTop: 10 }}>
+          <div className="formgrid">
+            <div><label>Nama Pelatihan</label><input name="nama_pelatihan" required /></div>
+            <div><label>Penyelenggara</label><input name="penyelenggara" required /></div>
+            <div><label>Tanggal Mulai</label><input name="tanggal_mulai" type="date" required /></div>
+            <div><label>Tanggal Selesai</label><input name="tanggal_selesai" type="date" required /></div>
+            <div><label>Nomor Sertifikat</label><input name="nomor_sertifikat" /></div>
+            <div><label>Berlaku Sampai</label><input name="berlaku_sampai" type="date" /></div>
+            <div><label>Keterangan</label><input name="keterangan" /></div>
+          </div>
+          <div style={{ marginTop: 10 }}><button className="btn small" type="submit">+ Tambah Pelatihan</button></div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export default function KaryawanPage() {
   const user = useAuth((s) => s.user);
   const isAdminHR = (user?.peran || "") === "Admin HR";
@@ -238,6 +304,8 @@ export default function KaryawanPage() {
   const [notice, setNotice] = useState("");
   const [form, setForm] = useState<Partial<Karyawan> | null>(null);
   const [provinsiList, setProvinsiList] = useState<string[]>([]);
+  const [cabangList, setCabangList] = useState<Cabang[]>([]);
+  const [cabangFilter, setCabangFilter] = useState("");
   const [peringatanUmk, setPeringatanUmk] = useState<Map<number, PeringatanUmk>>(new Map());
   const [imporHasil, setImporHasil] = useState<ImporHasil | null>(null);
   const imporRef = useRef<HTMLInputElement | null>(null);
@@ -248,11 +316,12 @@ export default function KaryawanPage() {
     catch { /* daftar divisi gagal dimuat: filter tetap bisa dipakai apa adanya */ }
   }, []);
 
-  const load = useCallback(async (q = search, d = divisi, s = status) => {
+  const load = useCallback(async (q = search, d = divisi, s = status, c = cabangFilter) => {
     const params = new URLSearchParams();
     if (q) params.set("search", q);
     if (d) params.set("divisi", d);
     if (s) params.set("status", s);
+    if (c) params.set("cabang_id", c);
     try { setList(asList<Karyawan>(await api.get(`/karyawan?${params.toString()}`))); setError(""); }
     catch (e) { setError(errMsg(e)); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -262,6 +331,7 @@ export default function KaryawanPage() {
   useEffect(() => {
     (async () => {
       try { setProvinsiList(asList<string>(await api.get("/upah-minimum/provinsi"))); } catch { /* pemilih provinsi kosong tidak fatal */ }
+      try { setCabangList(asList<Cabang>(await api.get("/cabang"))); } catch { /* pemilih cabang kosong tidak fatal */ }
       try {
         const p = asList<PeringatanUmk>(await api.get("/upah-minimum/peringatan"));
         setPeringatanUmk(new Map(p.map((x) => [x.karyawan_id, x])));
@@ -270,9 +340,9 @@ export default function KaryawanPage() {
   }, []);
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => load(search, divisi, status), 350); // debounce pencarian — nilai filter diteruskan eksplisit agar tidak stale
+    timer.current = setTimeout(() => load(search, divisi, status, cabangFilter), 350); // debounce pencarian — nilai filter diteruskan eksplisit agar tidak stale
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, divisi, status]);
+  }, [search, divisi, status, cabangFilter]);
 
   async function simpan(e: React.FormEvent) {
     e.preventDefault();
@@ -282,7 +352,7 @@ export default function KaryawanPage() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email || "")) { setError("Format email tidak valid (contoh: nama@perusahaan.id)."); return; }
     if (!(form.divisi || "").trim()) { setError("Divisi wajib diisi — pilih dari daftar atau ketik divisi baru."); return; }
     if (Number(form.gaji_pokok || 0) <= 0) { setError("Gaji pokok harus lebih besar dari 0."); return; }
-    const payload = { ...form, gaji_pokok: Number(form.gaji_pokok || 0), atasan_id: form.atasan_id ? Number(form.atasan_id) : null, kelas_risiko_jkk: form.kelas_risiko_jkk ? Number(form.kelas_risiko_jkk) : undefined, ikut_bpjs_kes: !!form.ikut_bpjs_kes, ikut_bpjs_tk: !!form.ikut_bpjs_tk };
+    const payload = { ...form, gaji_pokok: Number(form.gaji_pokok || 0), cabang_id: form.cabang_id ? Number(form.cabang_id) : null, atasan_id: form.atasan_id ? Number(form.atasan_id) : null, kelas_risiko_jkk: form.kelas_risiko_jkk ? Number(form.kelas_risiko_jkk) : undefined, ikut_bpjs_kes: !!form.ikut_bpjs_kes, ikut_bpjs_tk: !!form.ikut_bpjs_tk };
     try {
       if (form.id) { await api.put(`/karyawan/${form.id}`, payload); setNotice("Data karyawan diperbarui."); }
       else { await api.post("/karyawan", payload); setNotice("Karyawan baru ditambahkan."); }
@@ -362,6 +432,13 @@ export default function KaryawanPage() {
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">Semua Status</option>
               {STATUS.map((s) => <option key={s}>{s}</option>)}
+            </select>
+          </div>
+          <div>
+            <label>Cabang</label>
+            <select value={cabangFilter} onChange={(e) => setCabangFilter(e.target.value)}>
+              <option value="">Semua Cabang</option>
+              {cabangList.map((c) => <option key={c.id} value={c.id}>{c.nama}</option>)}
             </select>
           </div>
         </div>
@@ -448,6 +525,12 @@ export default function KaryawanPage() {
                   </datalist>
                 </div>
                 <div><label>Kabupaten/Kota (untuk UMK)</label><input value={form.kabupaten_kota || ""} onChange={(e) => setForm({ ...form, kabupaten_kota: e.target.value })} placeholder="Opsional, cth. Kota Jambi" /></div>
+                <div><label>Cabang</label>
+                  <select value={form.cabang_id || ""} onChange={(e) => setForm({ ...form, cabang_id: e.target.value ? Number(e.target.value) : null })}>
+                    <option value="">— Belum ditentukan —</option>
+                    {cabangList.filter((c) => c.aktif || c.id === form.cabang_id).map((c) => <option key={c.id} value={c.id}>{c.nama} ({c.kota})</option>)}
+                  </select>
+                </div>
                 <div><label>Nama Bank</label><input value={form.nama_bank || ""} onChange={(e) => setForm({ ...form, nama_bank: e.target.value })} placeholder="cth. BCA" /></div>
                 <div><label>Rekening Bank</label><input value={form.rekening_bank || ""} onChange={(e) => setForm({ ...form, rekening_bank: e.target.value })} /></div>
                 <div><label style={{ display: "flex", gap: 8, alignItems: "center", textTransform: "none", letterSpacing: 0, fontSize: 14 }}><input type="checkbox" style={{ width: "auto" }} checked={form.ikut_bpjs_kes ?? true} onChange={(e) => setForm({ ...form, ikut_bpjs_kes: e.target.checked })} /> Ikut BPJS Kesehatan</label></div>
@@ -462,6 +545,7 @@ export default function KaryawanPage() {
                 panel ditaruh di luar <form> karyawan agar form unggahnya tidak bersarang. */}
             {form.id ? <KomponenKaryawanPanel karyawanId={form.id} /> : null}
             {form.id ? <KarierSpPanel karyawanId={form.id} bisaKelola={bisaUnggahDokumen} /> : null}
+            {form.id ? <PelatihanPanel karyawanId={form.id} bisaKelola={bisaUnggahDokumen} /> : null}
             {form.id ? (
               <DokumenPanel
                 pemilikTipe="KARYAWAN"

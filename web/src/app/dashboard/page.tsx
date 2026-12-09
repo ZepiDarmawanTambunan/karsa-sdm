@@ -142,6 +142,28 @@ export default function DashboardPage() {
             </div>
 
             <div className="card">
+              <h2 style={{ marginTop: 0 }}>Karyawan per Cabang</h2>
+              {asList(data.per_cabang || []).length === 0 ? <div className="empty">Belum ada data cabang.</div> :
+                (data.per_cabang || []).map((c) => (
+                  <div key={c.nama} style={{ borderBottom: "1.5px solid rgba(59,35,20,.18)", padding: "10px 0" }}>
+                    <b>{c.nama}</b>
+                    <div style={{ fontSize: 13 }}>{c.jumlah} karyawan aktif</div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>Sertifikat Mendekati Kedaluwarsa</h2>
+              {asList(data.sertifikat_mendekati || []).length === 0 ? <div className="empty">Tidak ada sertifikat yang kedaluwarsa dalam 60 hari ke depan.</div> :
+                (data.sertifikat_mendekati || []).map((p) => (
+                  <div key={p.id} style={{ borderBottom: "1.5px solid rgba(59,35,20,.18)", padding: "10px 0" }}>
+                    <b>{p.karyawan_nama}</b> — {p.nama_pelatihan}
+                    <div style={{ fontSize: 13 }}>Berlaku s.d. {p.berlaku_sampai} <span className="chip menunggu">≤ 60 hari</span></div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="card">
               <h2 style={{ marginTop: 0 }}>Jadwal Wawancara</h2>
               {asList(data.jadwal_wawancara).length === 0 ? <div className="empty">Tidak ada wawancara terjadwal.</div> :
                 data.jadwal_wawancara.map((w) => (
