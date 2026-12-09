@@ -136,6 +136,32 @@ async function unduh(path: string, namaFallback: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Ambil berkas biner (mis. foto absensi) dengan header Authorization
+ * dan kembalikan object URL untuk ditampilkan di <img>. Pemanggil
+ * bertanggung jawab memanggil URL.revokeObjectURL setelah selesai.
+ */
+async function blobUrl(path: string): Promise<string> {
+  const token = useAuth.getState().token;
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    const e = new ApiError("Tidak dapat terhubung ke server");
+    e.offline = true;
+    throw e;
+  }
+  if (!res.ok) {
+    let msg = await pesanErrorDariBody(res);
+    if (res.status === 401) msg = tangani401(msg);
+    throw new ApiError(msg);
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
 export const api = {
   get: <T>(p: string) => request<T>(p),
   post: <T>(p: string, body?: unknown) =>
@@ -145,6 +171,7 @@ export const api = {
   requestDelete: <T>(p: string) => request<T>(p, { method: "DELETE" }),
   upload,
   unduh,
+  blobUrl,
 };
 
 /** Unduh file dengan header Authorization (untuk ekspor CSV). */
@@ -208,6 +235,7 @@ export interface Absensi {
   keterangan?: string | null;
   lokasi_lat?: number | null; lokasi_long?: number | null;
   jarak_meter?: number | null; penanda_lokasi?: string | null;
+  foto_masuk_url?: string | null; foto_keluar_url?: string | null;
 }
 export interface Pengguna {
   id: number; nama: string; email: string; peran: string;
