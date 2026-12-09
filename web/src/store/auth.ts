@@ -6,6 +6,7 @@ export interface User {
   nama: string;
   email: string;
   peran: string;
+  karyawan_id?: number | null;
 }
 
 interface AuthState {

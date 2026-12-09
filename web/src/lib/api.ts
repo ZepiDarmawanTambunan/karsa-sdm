@@ -185,6 +185,9 @@ export interface DashboardData {
   persetujuan_menunggu: PengajuanCuti[];
   jadwal_wawancara: { id: number; kandidat_nama: string; posisi: string; waktu: string }[];
   kontrak_segera_berakhir?: Kontrak[];
+  sp_aktif?: SuratPeringatan[];
+  karyawan_di_bawah_umk?: PeringatanUmk[];
+  klaim_menunggu_jumlah?: number;
 }
 export interface Karyawan {
   id: number; nama: string; email: string; telepon: string; divisi: string;
@@ -193,12 +196,15 @@ export interface Karyawan {
   ikut_bpjs_kes?: boolean; ikut_bpjs_tk?: boolean;
   nama_bank?: string | null; rekening_bank?: string | null;
   atasan_id?: number | null; atasan_nama?: string | null;
+  jenis_kelamin?: string | null; provinsi?: string | null; kabupaten_kota?: string | null;
 }
 export interface Absensi {
   id: number; karyawan_id: number; karyawan_nama: string; divisi: string; tanggal: string;
   jam_masuk: string; jam_keluar: string; status: string; lembur_jam: number;
   jadwal_nama?: string | null; jadwal_masuk?: string | null; jadwal_keluar?: string | null;
   keterangan?: string | null;
+  lokasi_lat?: number | null; lokasi_long?: number | null;
+  jarak_meter?: number | null; penanda_lokasi?: string | null;
 }
 export interface Pengguna {
   id: number; nama: string; email: string; peran: string;
@@ -234,7 +240,7 @@ export interface Kandidat {
   id: number; nama: string; email?: string; telepon?: string; posisi?: string;
   lowongan_id?: number; tahap: string;
 }
-export type PemilikDokumen = "KARYAWAN" | "KANDIDAT" | "CUTI" | "DINAS";
+export type PemilikDokumen = "KARYAWAN" | "KANDIDAT" | "CUTI" | "DINAS" | "KLAIM";
 export interface Dokumen {
   id: number; pemilik_tipe: PemilikDokumen; pemilik_id: number; kategori: string;
   nama_asli: string; mime: string; ukuran: number; diupload_oleh: string;
@@ -246,9 +252,10 @@ export const KATEGORI_KARYAWAN = ["KTP", "KK", "NPWP", "Ijazah", "Transkrip Nila
 export const KATEGORI_KANDIDAT = ["CV", "Lainnya"];
 export const KATEGORI_CUTI = ["Surat Dokter", "Bukti Lainnya"];
 export const KATEGORI_DINAS = ["Surat Tugas", "Bukti Transport", "Bukti Penginapan", "Lainnya"];
+export const KATEGORI_KLAIM = ["Bukti Klaim", "Lainnya"];
 /** Segmen path daftar dokumen per tipe pemilik (DINAS -> /perjalanan). */
 const SEGMEN_DOKUMEN: Record<PemilikDokumen, string> = {
-  KARYAWAN: "karyawan", KANDIDAT: "kandidat", CUTI: "cuti", DINAS: "perjalanan",
+  KARYAWAN: "karyawan", KANDIDAT: "kandidat", CUTI: "cuti", DINAS: "perjalanan", KLAIM: "klaim",
 };
 export function pathDokumen(pemilikTipe: PemilikDokumen, pemilikId: number): string {
   return `/${SEGMEN_DOKUMEN[pemilikTipe]}/${pemilikId}/dokumen`;
@@ -316,6 +323,55 @@ export interface Kinerja {
   periode: string; skor: number; catatan: string;
 }
 export interface RingkasanTim { divisi: string; rata_rata: number; jumlah: number }
+
+/* ---------- Ronde pelengkapan (migrasi 013-017) ---------- */
+export interface UpahMinimum {
+  id: number; provinsi: string; kabupaten_kota?: string | null;
+  tahun: number; nilai: number; aktif: boolean;
+}
+export interface PeringatanUmk {
+  karyawan_id: number; karyawan_nama: string; divisi: string; gaji_pokok: number;
+  provinsi: string; kabupaten_kota?: string | null; upah_minimum: number;
+  wilayah_label: string; tahun: number;
+}
+export interface RiwayatKarier {
+  id: number; karyawan_id: number; karyawan_nama: string; tanggal_efektif: string;
+  jenis: string; dari?: string | null; ke?: string | null; keterangan?: string | null;
+  dibuat_pada: string;
+}
+export interface SuratPeringatan {
+  id: number; karyawan_id: number; karyawan_nama: string; tingkat: string;
+  tanggal: string; alasan: string; berlaku_sampai: string; status: string;
+  status_tampil: string; dibuat_pada: string;
+}
+export interface KategoriKlaim { id: number; nama: string; aktif: boolean }
+export interface Klaim {
+  id: number; karyawan_id: number; karyawan_nama: string; divisi: string;
+  kategori_id?: number | null; kategori: string; tanggal: string; nominal: number;
+  keterangan?: string | null; status: string; status_label: string;
+  masuk_payroll: boolean; payroll_id?: number | null; dibuat_pada: string;
+}
+export interface Kasbon {
+  id: number; karyawan_id: number; karyawan_nama: string; divisi: string;
+  tanggal: string; nominal: number; cicilan_per_bulan: number;
+  total_terbayar: number; sisa: number; status: string;
+  keterangan?: string | null; dibuat_pada: string;
+}
+export interface AuditLog {
+  id: number; dibuat_pada: string; pengguna_id?: number | null;
+  pengguna_snapshot?: string | null; aksi: string; entitas: string;
+  entitas_id?: number | null; ringkasan: string;
+}
+export interface RekapPajak {
+  karyawan_id: number; karyawan_nama: string; status_ptkp?: string | null;
+  jumlah_bulan: number; total_bruto: number; biaya_jabatan: number;
+  iuran_karyawan: number; total_pengurang: number; pph_terutang: number;
+  pph_dibayar: number; selisih: number; sumber_pph: string;
+}
+export interface ImporHasil {
+  total: number; berhasil: number; gagal: number;
+  rincian: { baris: number; berhasil: boolean; pesan: string }[];
+}
 
 /** Respons list bisa berupa array langsung atau {data:[...]} — normalkan. */
 export function asList<T>(res: unknown): T[] {

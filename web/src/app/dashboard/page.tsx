@@ -119,6 +119,29 @@ export default function DashboardPage() {
             </div>
 
             <div className="card">
+              <h2 style={{ marginTop: 0 }}>SP Aktif</h2>
+              {asList(data.sp_aktif || []).length === 0 ? <div className="empty">Tidak ada surat peringatan yang masih berlaku.</div> :
+                (data.sp_aktif || []).map((s) => (
+                  <div key={s.id} style={{ borderBottom: "1.5px solid rgba(59,35,20,.18)", padding: "10px 0" }}>
+                    <b>{s.karyawan_nama}</b> — <span className="chip menunggu">{s.tingkat}</span>
+                    <div style={{ fontSize: 13 }}>{s.alasan}</div>
+                    <div style={{ fontSize: 13 }}>Berlaku s.d. {s.berlaku_sampai}</div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="card">
+              <h2 style={{ marginTop: 0 }}>Di Bawah Upah Minimum</h2>
+              {asList(data.karyawan_di_bawah_umk || []).length === 0 ? <div className="empty">Semua gaji pokok karyawan aktif sudah memenuhi upah minimum wilayahnya. 🎉</div> :
+                (data.karyawan_di_bawah_umk || []).map((p) => (
+                  <div key={p.karyawan_id} style={{ borderBottom: "1.5px solid rgba(59,35,20,.18)", padding: "10px 0" }}>
+                    <b>{p.karyawan_nama}</b> ({p.divisi})
+                    <div style={{ fontSize: 13 }}>Gaji pokok {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(p.gaji_pokok)} &lt; upah minimum {p.wilayah_label} {p.tahun}: {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(p.upah_minimum)}</div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="card">
               <h2 style={{ marginTop: 0 }}>Jadwal Wawancara</h2>
               {asList(data.jadwal_wawancara).length === 0 ? <div className="empty">Tidak ada wawancara terjadwal.</div> :
                 data.jadwal_wawancara.map((w) => (

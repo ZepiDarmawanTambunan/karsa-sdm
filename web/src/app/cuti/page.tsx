@@ -40,7 +40,9 @@ export default function CutiPage() {
         const jc = asList<JenisCuti>(await api.get("/jenis-cuti"));
         setJenisCutiList(jc.filter((j) => j.aktif));
       } catch { /* master jenis cuti gagal: formulir tetap bisa memakai nama jenis yang ada */ }
-      setForm((f) => ({ ...f, karyawan_id: f.karyawan_id || (ks[0]?.id ?? 0) }));
+      // Self-service: peran Karyawan selalu mengajukan untuk
+      // karyawan yang tertaut ke akunnya (server menegakkan 403).
+      setForm((f) => ({ ...f, karyawan_id: isKaryawan && user?.karyawan_id ? user.karyawan_id : (f.karyawan_id || (ks[0]?.id ?? 0)) }));
       setError("");
       // Jumlah lampiran aktif per pengajuan (untuk penanda & lencana Sakit).
       // Kegagalan di sini ditampilkan terbuka lewat banner error halaman.
@@ -104,9 +106,10 @@ export default function CutiPage() {
           <form onSubmit={ajukan}>
             <div className="formgrid">
               <div><label>Karyawan</label>
-                <select value={form.karyawan_id} onChange={(e) => setForm({ ...form, karyawan_id: Number(e.target.value) })}>
-                  {karyawan.map((k) => <option key={k.id} value={k.id}>{k.nama}{k.status === "Nonaktif" ? " (Nonaktif)" : ""}</option>)}
+                <select value={form.karyawan_id} disabled={isKaryawan} onChange={(e) => setForm({ ...form, karyawan_id: Number(e.target.value) })}>
+                  {karyawan.filter((k) => !isKaryawan || k.id === user?.karyawan_id).map((k) => <option key={k.id} value={k.id}>{k.nama}{k.status === "Nonaktif" ? " (Nonaktif)" : ""}</option>)}
                 </select>
+                {isKaryawan && <div style={{ fontSize: 12, marginTop: 4 }}>Pengajuan hanya untuk diri sendiri.</div>}
               </div>
               <div><label>Jenis Cuti</label>
                 <select value={form.jenis_cuti_id ?? ""} onChange={(e) => {

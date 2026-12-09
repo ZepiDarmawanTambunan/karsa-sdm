@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
-import { api, asList, errMsg, rupiah, type ParameterItem, type ReferensiPajak } from "@/lib/api";
+import { api, asList, errMsg, rupiah, type ParameterItem, type ReferensiPajak, type UpahMinimum } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
 const LABEL_KELOMPOK: Record<string, string> = {
@@ -11,6 +11,62 @@ const LABEL_KELOMPOK: Record<string, string> = {
   LEMBUR: "Lembur",
   LAINNYA: "Lainnya",
 };
+
+function UpahMinimumSection({ onError, onNotice }: { onError: (m: string) => void; onNotice: (m: string) => void }) {
+  const [rows, setRows] = useState<UpahMinimum[]>([]);
+  const [edit, setEdit] = useState<Partial<UpahMinimum> | null>(null);
+  const load = useCallback(async () => {
+    try { setRows(asList<UpahMinimum>(await api.get("/upah-minimum"))); } catch (e) { onError(errMsg(e)); }
+  }, [onError]);
+  useEffect(() => { load(); }, [load]);
+  async function simpan(e: React.FormEvent) {
+    e.preventDefault();
+    if (!edit) return;
+    const payload = {
+      provinsi: (edit.provinsi || "").trim(),
+      kabupaten_kota: (edit.kabupaten_kota || "").trim() || null,
+      tahun: Number(edit.tahun || 0), nilai: Number(edit.nilai || 0),
+    };
+    try {
+      if (edit.id) { await api.put(`/upah-minimum/${edit.id}`, payload); onNotice("Upah minimum diperbarui."); }
+      else { await api.post("/upah-minimum", payload); onNotice("Upah minimum ditambahkan."); }
+      setEdit(null); load();
+    } catch (err) { onError(errMsg(err)); }
+  }
+  async function ubahStatus(r: UpahMinimum) {
+    try { await api.put(`/upah-minimum/${r.id}/status`, { aktif: !r.aktif }); load(); }
+    catch (err) { onError(errMsg(err)); }
+  }
+  return (
+    <div className="card" style={{ marginBottom: 18 }}>
+      <h2 style={{ marginTop: 0 }}>Upah Minimum (UMP/UMK)</h2>
+      <p style={{ fontSize: 13 }}>Master data upah minimum per wilayah & tahun. Karyawan dengan gaji pokok di bawah nilai yang cocok (UMK kabupaten/kota didahulukan, fallback UMP provinsi) ditandai di daftar karyawan & dashboard. Angka seed 2026 terverifikasi dari sumber resmi/kompilasi Kemnaker — lihat README.</p>
+      {rows.length === 0 ? <div className="empty">Belum ada data upah minimum.</div> : (
+        <div style={{ overflowX: "auto" }}><table>
+          <thead><tr><th>Provinsi</th><th>Kabupaten/Kota</th><th>Tahun</th><th>Nilai</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody>{rows.map((r) => <tr key={r.id}><td><b>{r.provinsi}</b></td><td>{r.kabupaten_kota || "— (UMP provinsi)"}</td><td>{r.tahun}</td><td>{rupiah(r.nilai)}</td><td><span className={`chip ${r.aktif ? "aktif" : "nonaktif"}`}>{r.aktif ? "Aktif" : "Nonaktif"}</span></td><td><div className="rowflex"><button className="btn small mustard" onClick={() => setEdit({ ...r })}>Edit</button><button className="btn small brick" onClick={() => ubahStatus(r)}>{r.aktif ? "Nonaktifkan" : "Aktifkan"}</button></div></td></tr>)}</tbody>
+        </table></div>
+      )}
+      <div className="rowflex" style={{ marginTop: 10 }}>
+        <button className="btn small" onClick={() => setEdit({ provinsi: "", kabupaten_kota: "", tahun: new Date().getFullYear(), nilai: 0 })}>+ Tambah Upah Minimum</button>
+      </div>
+      {edit && (
+        <form onSubmit={simpan} style={{ marginTop: 12 }}>
+          <div className="formgrid">
+            <div><label>Provinsi</label><input required value={edit.provinsi || ""} onChange={(e) => setEdit({ ...edit, provinsi: e.target.value })} /></div>
+            <div><label>Kabupaten/Kota (kosong = UMP)</label><input value={edit.kabupaten_kota || ""} onChange={(e) => setEdit({ ...edit, kabupaten_kota: e.target.value })} /></div>
+            <div><label>Tahun</label><input type="number" required value={edit.tahun ?? ""} onChange={(e) => setEdit({ ...edit, tahun: Number(e.target.value) })} /></div>
+            <div><label>Nilai (Rp/bulan)</label><input type="number" min={1} required value={edit.nilai ?? ""} onChange={(e) => setEdit({ ...edit, nilai: Number(e.target.value) })} /></div>
+          </div>
+          <div className="rowflex" style={{ marginTop: 10 }}>
+            <button className="btn small" type="submit">Simpan</button>
+            <button className="btn small ghost" type="button" onClick={() => setEdit(null)}>Batal</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
 
 export default function ParameterPage() {
   const user = useAuth((s) => s.user);
@@ -126,6 +182,8 @@ export default function ParameterPage() {
           </table></div>
         </div>
       )}
+
+      <UpahMinimumSection onError={setError} onNotice={setNotice} />
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Riwayat Perubahan Parameter</h2>

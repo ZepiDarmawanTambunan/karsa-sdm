@@ -21,7 +21,8 @@ export default function LemburPage() {
       setList(asList<Lembur>(await api.get(`/lembur${q}`)));
       const ks = asList<Karyawan>(await api.get("/karyawan"));
       setKaryawan(ks);
-      setForm((f) => ({ ...f, karyawan_id: f.karyawan_id || (ks[0]?.id ?? 0) }));
+      // Self-service: peran Karyawan selalu mengajukan untuk dirinya.
+      setForm((f) => ({ ...f, karyawan_id: isKaryawan && user?.karyawan_id ? user.karyawan_id : (f.karyawan_id || (ks[0]?.id ?? 0)) }));
       setError("");
     } catch (e) { setError(errMsg(e)); }
   }, [status]);
@@ -56,7 +57,7 @@ export default function LemburPage() {
         <div className="card" style={{ marginBottom: 18 }}>
           <h2 style={{ marginTop: 0 }}>Form Pengajuan Lembur</h2>
           <form onSubmit={ajukan}><div className="formgrid">
-            <div><label>Karyawan</label><select value={form.karyawan_id} onChange={(e) => setForm({ ...form, karyawan_id: Number(e.target.value) })}>{karyawan.map((k) => <option key={k.id} value={k.id}>{k.nama}{k.status === "Nonaktif" ? " (Nonaktif)" : ""}</option>)}</select></div>
+            <div><label>Karyawan</label><select value={form.karyawan_id} disabled={isKaryawan} onChange={(e) => setForm({ ...form, karyawan_id: Number(e.target.value) })}>{karyawan.filter((k) => !isKaryawan || k.id === user?.karyawan_id).map((k) => <option key={k.id} value={k.id}>{k.nama}{k.status === "Nonaktif" ? " (Nonaktif)" : ""}</option>)}</select></div>
             <div><label>Jenis</label><select value={form.jenis} onChange={(e) => setForm({ ...form, jenis: e.target.value })}><option value="HARI_KERJA">Hari Kerja</option><option value="HARI_LIBUR">Hari Libur</option></select></div>
             <div><label>Tanggal</label><input type="date" required value={form.tanggal} onChange={(e) => setForm({ ...form, tanggal: e.target.value })} /></div>
             <div><label>Jam Mulai</label><input type="time" required value={form.jam_mulai} onChange={(e) => setForm({ ...form, jam_mulai: e.target.value })} /></div>

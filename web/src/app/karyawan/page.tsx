@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
 import DokumenPanel from "@/components/DokumenPanel";
-import { api, asList, errMsg, rupiah, KATEGORI_KARYAWAN, type Karyawan, type KomponenGaji, type PenugasanKomponen } from "@/lib/api";
+import { api, asList, downloadWithAuth, errMsg, rupiah, KATEGORI_KARYAWAN, type ImporHasil, type Karyawan, type KomponenGaji, type PenugasanKomponen, type PeringatanUmk, type RiwayatKarier, type SuratPeringatan } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
 // Status karyawan adalah ENUM domain tetap (bukan data) — daftar divisi
@@ -10,7 +10,8 @@ import { useAuth } from "@/store/auth";
 // divisi yang benar-benar ada di tabel karyawan).
 const STATUS = ["Aktif", "Cuti", "Nonaktif"];
 const STATUS_PTKP = ["TK/0","TK/1","TK/2","TK/3","K/0","K/1","K/2","K/3"];
-const EMPTY: Partial<Karyawan> = { nama: "", email: "", telepon: "", divisi: "", jabatan: "", status: "Aktif", tanggal_masuk: "", gaji_pokok: 0, status_ptkp: "TK/0", npwp: "", kelas_risiko_jkk: 1, ikut_bpjs_kes: true, ikut_bpjs_tk: true, nama_bank: "", rekening_bank: "", atasan_id: null };
+const EMPTY: Partial<Karyawan> = { nama: "", email: "", telepon: "", divisi: "", jabatan: "", status: "Aktif", tanggal_masuk: "", gaji_pokok: 0, status_ptkp: "TK/0", npwp: "", kelas_risiko_jkk: 1, ikut_bpjs_kes: true, ikut_bpjs_tk: true, nama_bank: "", rekening_bank: "", atasan_id: null, jenis_kelamin: "", provinsi: "", kabupaten_kota: "" };
+const JENIS_KARIER = ["MUTASI", "PROMOSI", "DEMOSI", "PERUBAHAN_JABATAN", "PERUBAHAN_GAJI", "LAINNYA"];
 
 function KomponenKaryawanPanel({ karyawanId }: { karyawanId: number }) {
   const [penugasan, setPenugasan] = useState<PenugasanKomponen[]>([]);
@@ -45,6 +46,24 @@ function KomponenKaryawanPanel({ karyawanId }: { karyawanId: number }) {
     try { await api.put(`/komponen-gaji/penugasan/${id}/status`, { aktif: false }); setCatatan("Penugasan dinonaktifkan."); load(); }
     catch (e) { setErr(errMsg(e)); }
   }
+  // Form EDIT definisi komponen (PUT /komponen-gaji/:id): semua
+  // field definisi termasuk status aktif, validasi sama seperti
+  // buat baru di server.
+  const [editDef, setEditDef] = useState<KomponenGaji | null>(null);
+  async function simpanEditDef(ev: React.FormEvent) {
+    ev.preventDefault();
+    if (!editDef) return;
+    try {
+      await api.put(`/komponen-gaji/${editDef.id}`, {
+        nama: editDef.nama, jenis: editDef.jenis, basis: editDef.basis,
+        nilai_persen: editDef.nilai_persen ?? undefined,
+        nilai_nominal: editDef.nilai_nominal ?? undefined,
+        kena_pajak: editDef.kena_pajak, masuk_dasar_bpjs: editDef.masuk_dasar_bpjs,
+        tetap: editDef.tetap, aktif: editDef.aktif,
+      });
+      setCatatan(`Definisi komponen "${editDef.nama}" diperbarui.`); setEditDef(null); load();
+    } catch (e) { setErr(errMsg(e)); }
+  }
   return (
     <div style={{ marginTop: 22, borderTop: "3px solid #3B2314", paddingTop: 16 }}>
       <h3 style={{ marginTop: 0 }}>Komponen Gaji</h3>
@@ -68,8 +87,31 @@ function KomponenKaryawanPanel({ karyawanId }: { karyawanId: number }) {
         <summary style={{ fontWeight: 800, cursor: "pointer" }}>Kelola Definisi Komponen Gaji</summary>
         <div style={{ overflowX: "auto", marginTop: 10 }}><table>
           <thead><tr><th>Nama</th><th>Jenis</th><th>Basis</th><th>Nilai</th><th>Status</th><th>Aksi</th></tr></thead>
-          <tbody>{komponen.map((k) => <tr key={k.id}><td><b>{k.nama}</b></td><td>{k.jenis}</td><td>{k.basis}</td><td>{k.nilai_persen != null ? `${k.nilai_persen}%` : k.nilai_nominal != null ? rupiah(k.nilai_nominal) : "—"}</td><td><span className={`chip ${k.aktif ? "aktif" : "nonaktif"}`}>{k.aktif ? "Aktif" : "Nonaktif"}</span></td><td><button className="btn small brick" type="button" onClick={async () => { try { await api.put(`/komponen-gaji/${k.id}/status`, { aktif: !k.aktif }); load(); } catch (e) { setErr(errMsg(e)); } }}>{k.aktif ? "Nonaktifkan" : "Aktifkan"}</button></td></tr>)}</tbody>
+          <tbody>{komponen.map((k) => <tr key={k.id}><td><b>{k.nama}</b></td><td>{k.jenis}</td><td>{k.basis}</td><td>{k.nilai_persen != null ? `${k.nilai_persen}%` : k.nilai_nominal != null ? rupiah(k.nilai_nominal) : "—"}</td><td><span className={`chip ${k.aktif ? "aktif" : "nonaktif"}`}>{k.aktif ? "Aktif" : "Nonaktif"}</span></td><td><div className="rowflex"><button className="btn small mustard" type="button" onClick={() => setEditDef({ ...k })}>Edit</button><button className="btn small brick" type="button" onClick={async () => { try { await api.put(`/komponen-gaji/${k.id}/status`, { aktif: !k.aktif }); load(); } catch (e) { setErr(errMsg(e)); } }}>{k.aktif ? "Nonaktifkan" : "Aktifkan"}</button></div></td></tr>)}</tbody>
         </table></div>
+        {editDef && (
+          <form onSubmit={simpanEditDef} style={{ marginTop: 12, border: "2px solid #3B2314", padding: 12 }}>
+            <b>Edit Definisi: {editDef.nama}</b>
+            <div className="formgrid" style={{ marginTop: 10 }}>
+              <div><label>Nama</label><input required value={editDef.nama} onChange={(e) => setEditDef({ ...editDef, nama: e.target.value })} /></div>
+              <div><label>Jenis</label><select value={editDef.jenis} onChange={(e) => setEditDef({ ...editDef, jenis: e.target.value })}><option value="PENGHASILAN">Penghasilan</option><option value="POTONGAN">Potongan</option></select></div>
+              <div><label>Basis</label><select value={editDef.basis} onChange={(e) => setEditDef({ ...editDef, basis: e.target.value })}><option value="NOMINAL">Nominal</option><option value="PERSEN_POKOK">Persen Gaji Pokok</option><option value="PERSEN_BRUTO">Persen Bruto</option><option value="MANUAL">Manual</option><option value="OTOMATIS">Otomatis</option></select></div>
+              <div><label>Nilai Persen (%)</label><input type="number" step="0.01" value={editDef.nilai_persen ?? ""} onChange={(e) => setEditDef({ ...editDef, nilai_persen: e.target.value === "" ? null : Number(e.target.value) })} /></div>
+              <div><label>Nilai Nominal (Rp)</label><input type="number" value={editDef.nilai_nominal ?? ""} onChange={(e) => setEditDef({ ...editDef, nilai_nominal: e.target.value === "" ? null : Number(e.target.value) })} /></div>
+              <div>
+                <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={editDef.kena_pajak} onChange={(e) => setEditDef({ ...editDef, kena_pajak: e.target.checked })} /> Kena Pajak</label>
+                <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={editDef.masuk_dasar_bpjs} onChange={(e) => setEditDef({ ...editDef, masuk_dasar_bpjs: e.target.checked })} /> Masuk Dasar BPJS</label>
+                <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={editDef.tetap} onChange={(e) => setEditDef({ ...editDef, tetap: e.target.checked })} /> Tetap</label>
+                <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={editDef.aktif} onChange={(e) => setEditDef({ ...editDef, aktif: e.target.checked })} /> Aktif</label>
+              </div>
+            </div>
+            <div className="rowflex" style={{ marginTop: 10 }}>
+              <button className="btn small" type="submit">Simpan Perubahan</button>
+              <button className="btn small ghost" type="button" onClick={() => setEditDef(null)}>Batal</button>
+            </div>
+            <p style={{ fontSize: 12, marginBottom: 0 }}>Perubahan definisi berlaku untuk generate payroll berikutnya; slip yang sudah terbit tidak berubah (snapshot).</p>
+          </form>
+        )}
         <form onSubmit={async (ev) => {
           ev.preventDefault();
           const fd = new FormData(ev.currentTarget);
@@ -99,6 +141,90 @@ function KomponenKaryawanPanel({ karyawanId }: { karyawanId: number }) {
 }
 
 
+function KarierSpPanel({ karyawanId, bisaKelola }: { karyawanId: number; bisaKelola: boolean }) {
+  const [karier, setKarier] = useState<RiwayatKarier[]>([]);
+  const [sp, setSp] = useState<SuratPeringatan[]>([]);
+  const [err, setErr] = useState("");
+  const [catatan, setCatatan] = useState("");
+  const load = useCallback(async () => {
+    try {
+      setKarier(asList<RiwayatKarier>(await api.get(`/karyawan/${karyawanId}/karier`)));
+      setSp(asList<SuratPeringatan>(await api.get(`/karyawan/${karyawanId}/sp`)));
+    } catch (e) { setErr(errMsg(e)); }
+  }, [karyawanId]);
+  useEffect(() => { load(); }, [load]);
+  async function tambahKarier(ev: React.FormEvent<HTMLFormElement>) {
+    ev.preventDefault();
+    const fd = new FormData(ev.currentTarget);
+    try {
+      await api.post(`/karyawan/${karyawanId}/karier`, {
+        tanggal_efektif: String(fd.get("tanggal_efektif") || ""), jenis: String(fd.get("jenis") || "LAINNYA"),
+        dari: String(fd.get("dari") || "") || undefined, ke: String(fd.get("ke") || "") || undefined,
+        keterangan: String(fd.get("keterangan") || "") || undefined,
+      });
+      setCatatan("Riwayat karier dicatat."); (ev.target as HTMLFormElement).reset(); load();
+    } catch (e) { setErr(errMsg(e)); }
+  }
+  async function tambahSp(ev: React.FormEvent<HTMLFormElement>) {
+    ev.preventDefault();
+    const fd = new FormData(ev.currentTarget);
+    try {
+      await api.post(`/karyawan/${karyawanId}/sp`, {
+        tingkat: String(fd.get("tingkat") || "SP1"), tanggal: String(fd.get("tanggal") || ""),
+        alasan: String(fd.get("alasan") || ""), berlaku_sampai: String(fd.get("berlaku_sampai") || ""),
+      });
+      setCatatan("Surat peringatan diterbitkan."); (ev.target as HTMLFormElement).reset(); load();
+    } catch (e) { setErr(errMsg(e)); }
+  }
+  async function ubahStatusSp(s: SuratPeringatan, status: string) {
+    try { await api.put(`/karyawan/${karyawanId}/sp/${s.id}/status`, { status }); setCatatan(`SP ${s.tingkat} -> ${status}.`); load(); }
+    catch (e) { setErr(errMsg(e)); }
+  }
+  return (
+    <div style={{ marginTop: 22, borderTop: "3px solid #3B2314", paddingTop: 16 }}>
+      <h3 style={{ marginTop: 0 }}>Riwayat Karier & Surat Peringatan</h3>
+      {err && <div className="banner">⚠️ {err}</div>}
+      {catatan && <div className="notice">✅ {catatan}</div>}
+      {karier.length === 0 ? <div className="empty">Belum ada riwayat karier.</div> : (
+        <div style={{ overflowX: "auto" }}><table>
+          <thead><tr><th>Tgl Efektif</th><th>Jenis</th><th>Dari</th><th>Ke</th><th>Keterangan</th></tr></thead>
+          <tbody>{karier.map((k) => <tr key={k.id}><td>{k.tanggal_efektif}</td><td><b>{k.jenis}</b></td><td>{k.dari || "—"}</td><td>{k.ke || "—"}</td><td>{k.keterangan || "—"}</td></tr>)}</tbody>
+        </table></div>
+      )}
+      {bisaKelola && (
+        <form onSubmit={tambahKarier}>
+          <div className="formgrid" style={{ marginTop: 10 }}>
+            <div><label>Tanggal Efektif</label><input type="date" name="tanggal_efektif" required /></div>
+            <div><label>Jenis</label><select name="jenis">{JENIS_KARIER.map((j) => <option key={j}>{j}</option>)}</select></div>
+            <div><label>Dari (snapshot teks)</label><input name="dari" placeholder="cth. Staf" /></div>
+            <div><label>Ke (snapshot teks)</label><input name="ke" placeholder="cth. Supervisor" /></div>
+            <div><label>Keterangan</label><input name="keterangan" /></div>
+          </div>
+          <div className="rowflex" style={{ marginTop: 10 }}><button className="btn small" type="submit">Catat Riwayat</button></div>
+        </form>
+      )}
+      <h4 style={{ marginBottom: 6 }}>Surat Peringatan</h4>
+      {sp.length === 0 ? <div className="empty">Tidak ada surat peringatan.</div> : (
+        <div style={{ overflowX: "auto" }}><table>
+          <thead><tr><th>Tingkat</th><th>Tanggal</th><th>Alasan</th><th>Berlaku Sampai</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody>{sp.map((s) => <tr key={s.id}><td><b>{s.tingkat}</b></td><td>{s.tanggal}</td><td>{s.alasan}</td><td>{s.berlaku_sampai}</td><td><span className={`chip ${s.status_tampil === "BERLAKU" ? "menunggu" : "nonaktif"}`}>{s.status_tampil}</span></td><td>{bisaKelola && s.status === "AKTIF" && <div className="rowflex"><button className="btn small brick" type="button" onClick={() => ubahStatusSp(s, "DICABUT")}>Cabut</button><button className="btn small ghost" type="button" onClick={() => ubahStatusSp(s, "DIARSIPKAN")}>Arsipkan</button></div>}</td></tr>)}</tbody>
+        </table></div>
+      )}
+      {bisaKelola && (
+        <form onSubmit={tambahSp}>
+          <div className="formgrid" style={{ marginTop: 10 }}>
+            <div><label>Tingkat</label><select name="tingkat"><option>SP1</option><option>SP2</option><option>SP3</option></select></div>
+            <div><label>Tanggal</label><input type="date" name="tanggal" required /></div>
+            <div><label>Berlaku Sampai</label><input type="date" name="berlaku_sampai" required /></div>
+            <div><label>Alasan</label><input name="alasan" required /></div>
+          </div>
+          <div className="rowflex" style={{ marginTop: 10 }}><button className="btn small mustard" type="submit">Terbitkan SP</button></div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export default function KaryawanPage() {
   const user = useAuth((s) => s.user);
   const isAdminHR = (user?.peran || "") === "Admin HR";
@@ -111,6 +237,10 @@ export default function KaryawanPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [form, setForm] = useState<Partial<Karyawan> | null>(null);
+  const [provinsiList, setProvinsiList] = useState<string[]>([]);
+  const [peringatanUmk, setPeringatanUmk] = useState<Map<number, PeringatanUmk>>(new Map());
+  const [imporHasil, setImporHasil] = useState<ImporHasil | null>(null);
+  const imporRef = useRef<HTMLInputElement | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadDivisi = useCallback(async () => {
@@ -129,6 +259,15 @@ export default function KaryawanPage() {
   }, [divisi, status]);
 
   useEffect(() => { load("", "", ""); loadDivisi(); }, []); // muat awal
+  useEffect(() => {
+    (async () => {
+      try { setProvinsiList(asList<string>(await api.get("/upah-minimum/provinsi"))); } catch { /* pemilih provinsi kosong tidak fatal */ }
+      try {
+        const p = asList<PeringatanUmk>(await api.get("/upah-minimum/peringatan"));
+        setPeringatanUmk(new Map(p.map((x) => [x.karyawan_id, x])));
+      } catch { /* lencana UMK gagal dimuat tidak menghalangi halaman */ }
+    })();
+  }, []);
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => load(search, divisi, status), 350); // debounce pencarian — nilai filter diteruskan eksplisit agar tidak stale
@@ -173,8 +312,35 @@ export default function KaryawanPage() {
   return (
     <AppShell>
       <PageHead title="Karyawan" sub="Direktori seluruh karyawan KARSA.">
+        {isAdminHR && <>
+          <input ref={imporRef} type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (!f) return;
+            try {
+              const fd = new FormData();
+              fd.append("file", f);
+              const hasil = await api.upload<ImporHasil>("/karyawan/impor", fd);
+              setImporHasil(hasil);
+              setNotice(`Impor selesai: ${hasil.berhasil} berhasil, ${hasil.gagal} gagal dari ${hasil.total} baris.`);
+              load(search, divisi, status); loadDivisi();
+            } catch (err) { setError(errMsg(err)); }
+          }} />
+          <button className="btn ghost" onClick={() => downloadWithAuth("/karyawan/impor/template", "template-impor-karyawan.csv").catch((err) => setError(errMsg(err)))}>Unduh Template CSV</button>
+          <button className="btn mustard" onClick={() => imporRef.current?.click()}>Impor CSV</button>
+        </>}
         <button className="btn" onClick={() => setForm({ ...EMPTY })}>+ Tambah Karyawan</button>
       </PageHead>
+      {imporHasil && (
+        <div className="card" style={{ marginBottom: 14 }}>
+          <b>Hasil Impor:</b> {imporHasil.berhasil} berhasil, {imporHasil.gagal} gagal dari {imporHasil.total} baris data.
+          <div style={{ overflowX: "auto", marginTop: 8 }}><table>
+            <thead><tr><th>Baris</th><th>Status</th><th>Pesan</th></tr></thead>
+            <tbody>{imporHasil.rincian.map((r) => <tr key={r.baris}><td>{r.baris}</td><td><span className={`chip ${r.berhasil ? "aktif" : "nonaktif"}`}>{r.berhasil ? "Berhasil" : "Gagal"}</span></td><td>{r.pesan}</td></tr>)}</tbody>
+          </table></div>
+          <button className="btn small ghost" style={{ marginTop: 8 }} onClick={() => setImporHasil(null)}>Tutup Laporan</button>
+        </div>
+      )}
       <ErrorBox error={error} />
       {notice && <div className="notice">✅ {notice}</div>}
 
@@ -210,7 +376,7 @@ export default function KaryawanPage() {
                     <td><b>{k.nama}</b></td><td>{k.email}</td><td>{k.telepon}</td><td>{k.divisi}</td>
                     <td>{k.jabatan}</td>
                     <td><span className={`chip ${k.status === "Aktif" ? "aktif" : k.status === "Cuti" ? "menunggu" : "nonaktif"}`}>{k.status}</span></td>
-                    <td>{k.tanggal_masuk}</td><td>{rupiah(k.gaji_pokok)}</td>
+                    <td>{k.tanggal_masuk}</td><td>{rupiah(k.gaji_pokok)}{peringatanUmk.has(k.id) && <div><span className="chip nonaktif" title={`Di bawah upah minimum ${peringatanUmk.get(k.id)?.wilayah_label} (${peringatanUmk.get(k.id)?.tahun}): ${rupiah(peringatanUmk.get(k.id)?.upah_minimum)}`}>⚠ Di bawah UMK {rupiah(peringatanUmk.get(k.id)?.upah_minimum)}</span></div>}</td>
                     <td>
                       <div className="rowflex">
                         <button className="btn small mustard" onClick={() => setForm({ ...k })}>Edit</button>
@@ -268,6 +434,20 @@ export default function KaryawanPage() {
                     {list.filter((k) => k.status === "Aktif" && k.id !== form.id).map((k) => <option key={k.id} value={k.id}>{k.nama} ({k.divisi})</option>)}
                   </select>
                 </div>
+                <div><label>Jenis Kelamin</label>
+                  <select value={form.jenis_kelamin || ""} onChange={(e) => setForm({ ...form, jenis_kelamin: e.target.value || null })}>
+                    <option value="">— Belum diisi —</option>
+                    <option value="L">L — Laki-laki</option>
+                    <option value="P">P — Perempuan</option>
+                  </select>
+                </div>
+                <div><label>Provinsi (wilayah upah minimum)</label>
+                  <input list="daftar-provinsi" value={form.provinsi || ""} onChange={(e) => setForm({ ...form, provinsi: e.target.value })} placeholder="Pilih / ketik provinsi…" />
+                  <datalist id="daftar-provinsi">
+                    {provinsiList.map((p) => <option key={p} value={p} />)}
+                  </datalist>
+                </div>
+                <div><label>Kabupaten/Kota (untuk UMK)</label><input value={form.kabupaten_kota || ""} onChange={(e) => setForm({ ...form, kabupaten_kota: e.target.value })} placeholder="Opsional, cth. Kota Jambi" /></div>
                 <div><label>Nama Bank</label><input value={form.nama_bank || ""} onChange={(e) => setForm({ ...form, nama_bank: e.target.value })} placeholder="cth. BCA" /></div>
                 <div><label>Rekening Bank</label><input value={form.rekening_bank || ""} onChange={(e) => setForm({ ...form, rekening_bank: e.target.value })} /></div>
                 <div><label style={{ display: "flex", gap: 8, alignItems: "center", textTransform: "none", letterSpacing: 0, fontSize: 14 }}><input type="checkbox" style={{ width: "auto" }} checked={form.ikut_bpjs_kes ?? true} onChange={(e) => setForm({ ...form, ikut_bpjs_kes: e.target.checked })} /> Ikut BPJS Kesehatan</label></div>
@@ -281,6 +461,7 @@ export default function KaryawanPage() {
             {/* Dokumen hanya untuk karyawan yang sudah tersimpan (mode edit);
                 panel ditaruh di luar <form> karyawan agar form unggahnya tidak bersarang. */}
             {form.id ? <KomponenKaryawanPanel karyawanId={form.id} /> : null}
+            {form.id ? <KarierSpPanel karyawanId={form.id} bisaKelola={bisaUnggahDokumen} /> : null}
             {form.id ? (
               <DokumenPanel
                 pemilikTipe="KARYAWAN"

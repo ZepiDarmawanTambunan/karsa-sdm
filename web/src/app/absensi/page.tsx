@@ -106,8 +106,23 @@ export default function AbsensiPage() {
 
   async function aksi(kind: "checkin" | "checkout") {
     if (!selected) { setError("Pilih karyawan terlebih dahulu."); return; }
+    // Check-in: coba ambil geolocation perangkat (maks 3 detik).
+    // Izin ditolak / tidak tersedia TIDAK menghalangi check-in —
+    // backend menandainya TANPA_LOKASI. Server sendiri yang
+    // memutuskan fitur lokasi aktif (parameter kantor.*).
+    let coords: { lat: number; long: number } | null = null;
+    if (kind === "checkin" && typeof navigator !== "undefined" && navigator.geolocation) {
+      coords = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 3000);
+        navigator.geolocation.getCurrentPosition(
+          (pos) => { clearTimeout(timer); resolve({ lat: pos.coords.latitude, long: pos.coords.longitude }); },
+          () => { clearTimeout(timer); resolve(null); },
+          { timeout: 2800, maximumAge: 60000 },
+        );
+      });
+    }
     try {
-      await api.post(`/absensi/${kind}`, { karyawan_id: selected });
+      await api.post(`/absensi/${kind}`, { karyawan_id: selected, ...(coords ? { lat: coords.lat, long: coords.long } : {}) });
       setNotice(kind === "checkin" ? "Check-in berhasil dicatat." : "Check-out berhasil dicatat.");
       load();
     } catch (e) { setError(errMsg(e)); }
@@ -274,7 +289,7 @@ export default function AbsensiPage() {
         {list.length === 0 ? <div className="empty">Belum ada catatan absensi.</div> : (
           <div style={{ overflowX: "auto" }}>
             <table>
-              <thead><tr><th>Tanggal</th><th>Karyawan</th><th>Divisi</th><th>Jam Masuk</th><th>Jam Keluar</th><th>Status</th><th>Jadwal (snapshot)</th><th>Lembur (jam)</th><th>Keterangan</th></tr></thead>
+              <thead><tr><th>Tanggal</th><th>Karyawan</th><th>Divisi</th><th>Jam Masuk</th><th>Jam Keluar</th><th>Status</th><th>Jadwal (snapshot)</th><th>Lembur (jam)</th><th>Lokasi</th><th>Keterangan</th></tr></thead>
               <tbody>
                 {list.map((a) => (
                   <tr key={a.id}>
@@ -283,6 +298,7 @@ export default function AbsensiPage() {
                     <td><span className={`chip ${chipClass(a.status)}`}>{a.status}</span></td>
                     <td>{a.jadwal_nama ? `${a.jadwal_nama} (${a.jadwal_masuk || "—"}–${a.jadwal_keluar || "—"})` : "—"}</td>
                     <td>{a.lembur_jam ?? 0}</td>
+                    <td>{a.penanda_lokasi ? <span className={`chip ${a.penanda_lokasi === "DALAM_RADIUS" ? "disetujui" : a.penanda_lokasi === "LUAR_RADIUS" ? "ditolak" : "menunggu"}`}>{a.penanda_lokasi === "DALAM_RADIUS" ? "📍 Dalam Radius" : a.penanda_lokasi === "LUAR_RADIUS" ? "📍 Luar Radius" : "📍 Tanpa Lokasi"}{a.jarak_meter != null ? ` (${Math.round(a.jarak_meter)} m)` : ""}</span> : "—"}</td>
                     <td>{a.keterangan || "—"}</td>
                   </tr>
                 ))}

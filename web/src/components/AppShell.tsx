@@ -15,6 +15,9 @@ const NAV = [
   { href: "/kontrak", label: "Kontrak", ico: "📜" },
   { href: "/kalender", label: "Kalender", ico: "📅" },
   { href: "/payroll", label: "Payroll", ico: "💰" },
+  { href: "/klaim", label: "Klaim & Kasbon", ico: "🧾" },
+  { href: "/rekap-pajak", label: "Rekap Pajak", ico: "🧮" },
+  { href: "/slip-saya", label: "Slip Saya", ico: "🪪" },
   { href: "/rekrutmen", label: "Rekrutmen", ico: "🎯" },
   { href: "/kinerja", label: "Kinerja", ico: "⭐" },
   { href: "/referensi", label: "Referensi Desain", ico: "🎨" },
@@ -24,6 +27,7 @@ const NAV = [
 const NAV_ADMIN = [
   { href: "/pengguna", label: "Pengguna", ico: "🔑" },
   { href: "/parameter", label: "Parameter", ico: "⚙️" },
+  { href: "/audit", label: "Audit Log", ico: "🛡️" },
 ];
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
