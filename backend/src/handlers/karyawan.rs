@@ -8,13 +8,13 @@ use axum::{extract::{Path, State}, Json};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-pub struct ListQuery { pub search: Option<String>, pub divisi: Option<String>, pub status: Option<String> }
+pub struct ListQuery { pub search: Option<String>, pub divisi: Option<String>, pub status: Option<String>, pub cabang_id: Option<i32> }
 
 pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<KaryawanResponse>>> {
     // Query tervalidasi: status bila diisi harus anggota enum.
     if let Some(s) = &q.status { if !s.is_empty() { validasi::validasi_status_karyawan(s)?; } }
     let repo = KaryawanRepository::new(st.db.clone());
-    Ok(Json(repo.list(q.search.as_deref(), q.divisi.as_deref(), q.status.as_deref()).await?))
+    Ok(Json(repo.list_cabang(q.search.as_deref(), q.divisi.as_deref(), q.status.as_deref(), q.cabang_id).await?))
 }
 pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>) -> AppResult<Json<KaryawanResponse>> {
     let id = validasi::parse_id(&raw, "id karyawan")?;
@@ -34,6 +34,15 @@ async fn cek_atasan(st: &AppState, atasan_id: Option<i32>, diri_sendiri: Option<
     Ok(())
 }
 
+/// Cabang (migrasi 018): bila diisi harus cabang yang ada (404).
+async fn cek_cabang(st: &AppState, cabang_id: Option<i32>) -> AppResult<()> {
+    if let Some(c) = cabang_id {
+        crate::repositories::CabangRepository::new(st.db.clone()).find_by_id(c).await?
+            .ok_or_else(|| AppError::not_found("cabang tidak ditemukan"))?;
+    }
+    Ok(())
+}
+
 pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
     // Validator lapisan Service berjalan SEBELUM Repository disentuh.
     validasi::validasi_karyawan(&body)?;
@@ -43,6 +52,7 @@ pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body):
         return Err(validasi::error_email_duplikat());
     }
     cek_atasan(&st, body.atasan_id, None).await?;
+    cek_cabang(&st, body.cabang_id).await?;
     let dibuat = repo.create(&body).await?;
     crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
         "BUAT", "karyawan", Some(dibuat.id),
@@ -57,6 +67,7 @@ pub async fn update(State(st): State<AppState>, user: AuthUser, Path(raw): Path<
         if lain.id != id { return Err(validasi::error_email_duplikat()); }
     }
     cek_atasan(&st, body.atasan_id, Some(id)).await?;
+    cek_cabang(&st, body.cabang_id).await?;
     let diubah = repo.update(id, &body).await?.ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
     crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
         "UBAH", "karyawan", Some(diubah.id),
@@ -215,6 +226,7 @@ pub async fn impor(State(st): State<AppState>, user: AuthUser, mut multipart: ax
                 jenis_kelamin: ambil(baris, idx("jenis_kelamin")),
                 provinsi: ambil(baris, idx("provinsi")),
                 kabupaten_kota: ambil(baris, idx("kabupaten_kota")),
+                cabang_id: None,
             };
             validasi::validasi_karyawan(&input)?;
             if repo.find_by_email(&input.email).await?.is_some() {

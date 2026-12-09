@@ -33,6 +33,9 @@ pub struct Model {
     // provinsi + kabupaten/kota opsional (UMK didahulukan).
     pub provinsi: Option<String>,
     pub kabupaten_kota: Option<String>,
+    // Cabang tempat bekerja (migrasi 018) — master data ringan,
+    // TANPA isolasi data antar cabang. NULL = belum ditentukan.
+    pub cabang_id: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

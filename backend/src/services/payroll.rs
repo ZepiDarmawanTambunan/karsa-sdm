@@ -329,6 +329,23 @@ pub async fn generate_payroll(db: &DatabaseConnection, periode: &str, paksa_bula
             potongan_kasbon.push((kb.id, potong, sisa - potong));
         }
 
+        // 2d) THR TERBAYAR yang tanggal bayarnya jatuh pada periode
+        // ini (migrasi 019) -> penghasilan KENA PAJAK: digabung ke
+        // bruto bulan pembayaran (tarif TER bulan itu berlaku atas
+        // total bruto termasuk THR). Perlakuan ini mengikuti
+        // praktik TER atas penghasilan tidak teratur; tetap perlu
+        // konfirmasi konsultan pajak (lihat README). Penerima
+        // ditandai payroll_id setelah baris tersimpan.
+        let thr_repo = crate::repositories::ThrRepository::new(db.clone());
+        let thr_rows = thr_repo.penerima_untuk_periode(k.id, periode).await?;
+        for (jadwal, penerima) in &thr_rows {
+            komponen.push(KomponenHitung {
+                nama: format!("THR {}", jadwal.tahun), jenis: "PENGHASILAN".into(),
+                jumlah: penerima.nominal, kena_pajak: true, masuk_dasar_bpjs: false, tetap: false,
+                keterangan: Some(format!("THR {} dibayar {} — masa kerja {} bulan, upah sebulan Rp{} (kena pajak)", jadwal.tahun, jadwal.tanggal_bayar, penerima.masa_kerja_bulan, penerima.upah_sebulan)),
+            });
+        }
+
         // 3) Hitung dua fase: bruto dulu (untuk mencari tarif TER
         // dari tabel data), lalu hasil final dengan tarif itu.
         let kelas_jkk = k.kelas_risiko_jkk.unwrap_or(konteks.jkk_kelas_perusahaan);
@@ -404,6 +421,9 @@ pub async fn generate_payroll(db: &DatabaseConnection, periode: &str, paksa_bula
             if *sisa_sesudah <= 0 {
                 klaim_repo.set_status_kasbon(*kasbon_id, "LUNAS", &sekarang).await?;
             }
+        }
+        for (_, penerima) in &thr_rows {
+            thr_repo.tandai_payroll(penerima.id, dibuat.id).await?;
         }
     }
     Ok(payroll_repo.list(Some(periode)).await?)

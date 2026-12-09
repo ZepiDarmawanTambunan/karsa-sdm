@@ -54,6 +54,8 @@ pub struct KaryawanInput {
     // provinsi + kabupaten_kota untuk pencocokan upah minimum.
     pub jenis_kelamin: Option<String>,
     pub provinsi: Option<String>, pub kabupaten_kota: Option<String>,
+    // Cabang tempat bekerja (migrasi 018) — opsional.
+    pub cabang_id: Option<i32>,
 }
 pub type KaryawanResponse = crate::entities::karyawan::Model;
 
@@ -234,6 +236,11 @@ pub struct DashboardResponse {
     // Antrean klaim menunggu (migrasi 016) ikut dihitung dalam
     // pengajuan_menunggu_jumlah; rincian klaim ada di halaman Klaim.
     pub klaim_menunggu_jumlah: i64,
+    // Hitungan karyawan per cabang (migrasi 018) — ringkasan
+    // tampilan saja, BUKAN isolasi data.
+    pub per_cabang: Vec<CabangRingkasan>,
+    // Sertifikat mendekati kedaluwarsa (<= 60 hari, migrasi 021).
+    pub sertifikat_mendekati: Vec<PelatihanResponse>,
 }
 
 // ---------- Parameter Sistem (migrasi 007) ----------
@@ -454,3 +461,82 @@ pub struct ImporHasil {
     pub total: usize, pub berhasil: usize, pub gagal: usize,
     pub rincian: Vec<ImporBarisHasil>,
 }
+
+// ---------- Cabang (migrasi 018) ----------
+#[derive(Deserialize)]
+pub struct CabangInput {
+    pub nama: String, pub kota: String, pub alamat: Option<String>,
+}
+pub type CabangResponse = crate::entities::cabang::Model;
+#[derive(Serialize)]
+pub struct CabangRingkasan {
+    pub cabang_id: Option<i32>, pub nama: String, pub jumlah: i64,
+}
+
+// ---------- THR (migrasi 019) ----------
+#[derive(Deserialize)]
+pub struct JadwalThrInput {
+    pub tahun: i32, pub tanggal_bayar: String, pub keterangan: Option<String>,
+}
+#[derive(Serialize)]
+pub struct JadwalThrResponse {
+    pub id: i32, pub tahun: i32, pub tanggal_bayar: String,
+    pub keterangan: Option<String>, pub status: String,
+    pub jumlah_penerima: i64, pub total_nominal: i64,
+    pub dibuat_pada: String, pub diubah_pada: String, pub dibayar_pada: Option<String>,
+}
+pub type ThrPenerimaResponse = crate::entities::thr_penerima::Model;
+#[derive(Deserialize)]
+pub struct StatusJadwalInput { pub status: String }
+
+// ---------- Pesangon (migrasi 020) ----------
+#[derive(Deserialize)]
+pub struct PesangonHitungInput {
+    pub karyawan_id: i32, pub tanggal_phk: String, pub alasan_kode: String,
+    pub penggantian_hak: Option<i64>, pub keterangan: Option<String>,
+}
+#[derive(Serialize)]
+pub struct PesangonHitungResponse {
+    pub karyawan_id: i32, pub karyawan_nama: String, pub tanggal_phk: String,
+    pub alasan_kode: String, pub alasan_nama: String,
+    pub pengali_pesangon: f64, pub pengali_upmk: f64,
+    pub masa_kerja_bulan: i32, pub upah_sebulan: i64,
+    pub bulan_pesangon: i32, pub nominal_pesangon: i64,
+    pub bulan_upmk: i32, pub nominal_upmk: i64,
+    pub penggantian_hak: i64, pub total: i64,
+}
+pub type PesangonResponse = crate::entities::pesangon::Model;
+#[derive(Serialize)]
+pub struct ReferensiPesangonResponse {
+    pub band_pesangon: Vec<crate::entities::ref_pesangon_band::Model>,
+    pub band_upmk: Vec<crate::entities::ref_upmk_band::Model>,
+    pub alasan: Vec<crate::entities::alasan_phk::Model>,
+}
+
+// ---------- Pelatihan (migrasi 021) ----------
+#[derive(Deserialize)]
+pub struct PelatihanInput {
+    pub karyawan_id: i32, pub nama_pelatihan: String, pub penyelenggara: String,
+    pub tanggal_mulai: String, pub tanggal_selesai: String,
+    pub nomor_sertifikat: Option<String>, pub berlaku_sampai: Option<String>,
+    pub keterangan: Option<String>,
+}
+#[derive(Serialize)]
+pub struct PelatihanResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub nama_pelatihan: String, pub penyelenggara: String,
+    pub tanggal_mulai: String, pub tanggal_selesai: String,
+    pub nomor_sertifikat: Option<String>, pub berlaku_sampai: Option<String>,
+    pub status_sertifikat: String,
+    pub keterangan: Option<String>, pub dibuat_pada: String, pub diubah_pada: String,
+}
+
+// ---------- Permintaan PDP (migrasi 022) ----------
+#[derive(Deserialize)]
+pub struct PdpInput {
+    pub karyawan_id: Option<i32>, pub subjek_nama: String, pub jenis: String,
+    pub tanggal: String, pub keterangan: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct PdpStatusInput { pub status: String }
+pub type PdpResponse = crate::entities::permintaan_pdp::Model;

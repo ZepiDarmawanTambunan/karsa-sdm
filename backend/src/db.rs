@@ -55,6 +55,11 @@ pub const MIGRATIONS_MYSQL: &[(&str, &str)] = &[
     ("015_karier_sp", include_str!("../migrations/mysql/015_karier_sp.sql")),
     ("016_klaim_kasbon", include_str!("../migrations/mysql/016_klaim_kasbon.sql")),
     ("017_audit_log", include_str!("../migrations/mysql/017_audit_log.sql")),
+    ("018_cabang", include_str!("../migrations/mysql/018_cabang.sql")),
+    ("019_thr", include_str!("../migrations/mysql/019_thr.sql")),
+    ("020_pesangon", include_str!("../migrations/mysql/020_pesangon.sql")),
+    ("021_pelatihan", include_str!("../migrations/mysql/021_pelatihan.sql")),
+    ("022_pdp", include_str!("../migrations/mysql/022_pdp.sql")),
 ];
 pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[
     ("001_init", include_str!("../migrations/sqlite/001_init.sql")),
@@ -74,6 +79,11 @@ pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[
     ("015_karier_sp", include_str!("../migrations/sqlite/015_karier_sp.sql")),
     ("016_klaim_kasbon", include_str!("../migrations/sqlite/016_klaim_kasbon.sql")),
     ("017_audit_log", include_str!("../migrations/sqlite/017_audit_log.sql")),
+    ("018_cabang", include_str!("../migrations/sqlite/018_cabang.sql")),
+    ("019_thr", include_str!("../migrations/sqlite/019_thr.sql")),
+    ("020_pesangon", include_str!("../migrations/sqlite/020_pesangon.sql")),
+    ("021_pelatihan", include_str!("../migrations/sqlite/021_pelatihan.sql")),
+    ("022_pdp", include_str!("../migrations/sqlite/022_pdp.sql")),
 ];
 
 fn migrations_for(d: Dialect) -> &'static [(&'static str, &'static str)] {

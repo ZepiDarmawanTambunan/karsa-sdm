@@ -150,6 +150,7 @@ pub async fn seed_semua(db: DatabaseConnection) -> Result<(), sea_orm::DbErr> {
     seed_contoh(&db).await?;
     sesuaikan_status_berjenjang(&db).await?;
     seed_pelengkap(&db).await?;
+    seed_pelengkap_jm(&db).await?;
     Ok(())
 }
 
@@ -657,5 +658,140 @@ async fn sesuaikan_status_berjenjang(db: &DatabaseConnection) -> Result<(), sea_
         }
     }
     repo.penanda_tandai("status_berjenjang_v1", &sekarang()).await?;
+    Ok(())
+}
+
+/// Seed pelengkap ronde perluasan 2026-12-09 (migrasi 018-022),
+/// idempotent:
+/// - referensi pesangon PP 35/2021 (pita masa kerja + alasan PHK);
+/// - 2 cabang contoh + pembagian karyawan contoh (hanya bila
+///   cabang_id masih kosong);
+/// - jadwal THR tahun berjalan (RENCANA) + penerima terhitung;
+/// - 1 catatan pesangon contoh (RENCANA), 2 pelatihan contoh
+///   (1 sertifikat <= 60 hari kedaluwarsa), 1 permintaan PDP
+///   contoh (MENUNGGU).
+async fn seed_pelengkap_jm(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
+    let today = Local::now().date_naive();
+    let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+    let krepo = KaryawanRepository::new(db.clone());
+    let semua = krepo.list(None, None, None).await?;
+    let cari = |email: &str| semua.iter().find(|k| k.email == email).cloned();
+
+    // --- Referensi pesangon PP 35/2021 (DATA, hanya bila kosong) ---
+    let prepo = PesangonRepository::new(db.clone());
+    if prepo.list_band_pesangon().await?.is_empty() {
+        for (min, max, jumlah) in crate::services::pesangon::PITA_PESANGON {
+            prepo.insert_band_pesangon(*min, *max, *jumlah).await?;
+        }
+        for (min, max, jumlah) in crate::services::pesangon::PITA_UPMK {
+            prepo.insert_band_upmk(*min, *max, *jumlah).await?;
+        }
+    }
+    if prepo.list_alasan().await?.is_empty() {
+        // Ringkasan PP 35/2021 Pasal 41-56 — REFERENSI, wajib
+        // verifikasi konsultan hukum sebelum dipakai nyata.
+        let alasan: [(&str, &str, f64, f64, &str); 14] = [
+            ("EFISIENSI_KERUGIAN", "Efisiensi karena perusahaan mengalami kerugian", 0.5, 1.0, "Pasal 43 ayat (2)"),
+            ("EFISIENSI_CEGAH_KERUGIAN", "Efisiensi untuk mencegah kerugian", 1.0, 1.0, "Pasal 43 ayat (1)"),
+            ("TUTUP_KERUGIAN", "Perusahaan tutup karena kerugian terus-menerus / force majeure merugi", 0.5, 1.0, "Pasal 44"),
+            ("TUTUP_BUKAN_KERUGIAN", "Perusahaan tutup bukan karena kerugian", 1.0, 1.0, "Pasal 44"),
+            ("PAILIT", "Perusahaan pailit", 0.5, 1.0, "Pasal 47"),
+            ("FORCE_MAJEURE_TUTUP", "Keadaan memaksa (force majeure) dan perusahaan tutup", 0.75, 1.0, "Pasal 45"),
+            ("FORCE_MAJEURE", "Keadaan memaksa (force majeure), perusahaan tidak tutup", 1.0, 1.0, "Pasal 45"),
+            ("PENGGABUNGAN_KARYAWAN_MENOLAK", "Penggabungan/peleburan/pemisahan — pekerja tidak bersedia melanjutkan", 1.0, 1.0, "Pasal 41"),
+            ("PENGGABUNGAN_PERUSAHAAN_MENOLAK", "Penggabungan/peleburan/pemisahan — perusahaan tidak bersedia menerima pekerja", 2.0, 1.0, "Pasal 41"),
+            ("SAKIT_BERKEPANJANGAN", "Sakit berkepanjangan / cacat akibat kecelakaan kerja, tidak dapat bekerja setelah 12 bulan", 2.0, 1.0, "Pasal 55"),
+            ("PELANGGARAN", "Pelanggaran ketentuan dalam PK/PP/PKB setelah SP1-SP3", 0.5, 1.0, "Pasal 52 ayat (1)"),
+            ("PELANGGARAN_BERAT", "Pelanggaran bersifat mendesak (berat)", 0.0, 0.0, "Pasal 52 ayat (2)-(3): hanya UPH + uang pisah"),
+            ("PENSIUN", "Pekerja memasuki usia pensiun", 1.75, 1.0, "Pasal 56"),
+            ("MENINGGAL", "Pekerja meninggal dunia (dibayarkan kepada ahli waris)", 2.0, 1.0, "Pasal 57"),
+        ];
+        for (kode, nama, pp, pu, ket) in alasan {
+            prepo.insert_alasan(kode, nama, pp, pu, Some(ket)).await?;
+        }
+    }
+
+    // --- Cabang contoh + pembagian karyawan contoh ---
+    let crepo = CabangRepository::new(db.clone());
+    let daftar_cabang = crepo.list().await?;
+    let pusat = match daftar_cabang.iter().find(|c| c.nama == "Kantor Pusat") {
+        Some(c) => c.clone(),
+        None => crepo.create("Kantor Pusat", "Jakarta", Some("Jl. Contoh Sudirman No. 1, Jakarta"), &sekarang()).await?,
+    };
+    let jambi = match daftar_cabang.iter().find(|c| c.nama == "Cabang Jambi") {
+        Some(c) => c.clone(),
+        None => crepo.create("Cabang Jambi", "Jambi", Some("Jl. Contoh Gatot Subroto No. 2, Jambi"), &sekarang()).await?,
+    };
+    for k in &semua {
+        if k.cabang_id.is_none() {
+            let target = match k.provinsi.as_deref() {
+                Some("DKI Jakarta") => Some(pusat.id),
+                Some("Jambi") => Some(jambi.id),
+                _ => None,
+            };
+            if target.is_some() {
+                krepo.set_cabang(k.id, target).await?;
+            }
+        }
+    }
+
+    // --- Jadwal THR tahun berjalan (RENCANA) + penerima ---
+    let trepo = ThrRepository::new(db.clone());
+    let tahun = today.year();
+    if trepo.find_jadwal_tahun(tahun).await?.is_none() {
+        let tgl_bayar = format!("{tahun}-03-20");
+        let j = trepo.create_jadwal(tahun, &tgl_bayar,
+            Some("Contoh jadwal THR Idul Fitri — sesuaikan dengan hari raya & kebijakan perusahaan"), &sekarang()).await?;
+        let baris = crate::services::thr::bangun_penerima(db, &tgl_bayar).await
+            .map_err(|e| sea_orm::DbErr::Custom(format!("seed THR: {e:?}")))?;
+        trepo.ganti_penerima(j.id, &baris).await?;
+    }
+
+    // --- Contoh catatan pesangon (RENCANA) untuk Dedi ---
+    if let Some(dedi) = cari("dedi.supriadi@karsa.id") {
+        let ada = prepo.list(Some(dedi.id)).await?;
+        if !ada.iter().any(|p| p.keterangan.as_deref() == Some("CONTOH_PESANGON")) {
+            if let Some(alasan) = prepo.find_alasan_kode("TUTUP_BUKAN_KERUGIAN").await? {
+                let masuk = chrono::NaiveDate::parse_from_str(&dedi.tanggal_masuk, "%Y-%m-%d").unwrap_or(today);
+                let phk = today + Duration::days(30);
+                let masa = crate::services::thr::masa_kerja_bulan(masuk, phk);
+                let upah = crate::services::thr::upah_sebulan(db, dedi.id, dedi.gaji_pokok).await
+                    .map_err(|e| sea_orm::DbErr::Custom(format!("seed pesangon: {e:?}")))?;
+                let h = crate::services::pesangon::hitung_pesangon(db, masa, upah, alasan.pengali_pesangon, alasan.pengali_upmk, 0).await
+                    .map_err(|e| sea_orm::DbErr::Custom(format!("seed pesangon: {e:?}")))?;
+                prepo.create(&h, dedi.id, &dedi.nama, &fmt(phk), &alasan.kode, &alasan.nama,
+                    Some("CONTOH_PESANGON"), &sekarang()).await?;
+            }
+        }
+    }
+
+    // --- Contoh pelatihan: Dewi (sertifikat <= 60 hari) & Budi ---
+    let lrepo = PelatihanRepository::new(db.clone());
+    if let Some(dewi) = cari("dewi.lestari@karsa.id") {
+        let ada = lrepo.list(Some(dewi.id)).await?;
+        if !ada.iter().any(|p| p.nama_pelatihan == "Sertifikasi Manajemen SDM (CHRP)") {
+            lrepo.create(dewi.id, "Sertifikasi Manajemen SDM (CHRP)", "LSP SDM Indonesia",
+                &fmt(today - Duration::days(320)), &fmt(today - Duration::days(318)),
+                Some("SERT-CONTOH-001"), Some(&fmt(today + Duration::days(45))),
+                Some("Contoh sertifikat mendekati kedaluwarsa untuk testing"), &sekarang()).await?;
+        }
+    }
+    if let Some(budi) = cari("budi.santoso@karsa.id") {
+        let ada = lrepo.list(Some(budi.id)).await?;
+        if !ada.iter().any(|p| p.nama_pelatihan == "Pelatihan Rust & Axum untuk Backend") {
+            lrepo.create(budi.id, "Pelatihan Rust & Axum untuk Backend", "Dicoding Indonesia",
+                &fmt(today - Duration::days(30)), &fmt(today - Duration::days(26)),
+                Some("SERT-CONTOH-002"), Some(&fmt(today + Duration::days(400))),
+                Some("Contoh sertifikat masih aktif lama untuk testing"), &sekarang()).await?;
+        }
+    }
+
+    // --- Contoh permintaan PDP (MENUNGGU) ---
+    let drepo = PdpRepository::new(db.clone());
+    let ada_pdp = drepo.list(None).await?;
+    if !ada_pdp.iter().any(|p| p.subjek_nama == "Contoh Subjek PDP") {
+        drepo.create(None, "Contoh Subjek PDP", "AKSES", &fmt(today),
+            Some("Contoh permintaan akses data pribadi untuk testing"), &sekarang()).await?;
+    }
     Ok(())
 }

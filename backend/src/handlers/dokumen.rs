@@ -77,6 +77,7 @@ async fn pastikan_pemilik(st: &AppState, pemilik_tipe: &str, pemilik_id: i32) ->
         validasi::PEMILIK_KANDIDAT => KandidatRepository::new(st.db.clone()).find_by_id(pemilik_id).await?.is_some(),
         validasi::PEMILIK_DINAS => PerjalananRepository::new(st.db.clone()).find_by_id(pemilik_id).await?.is_some(),
         validasi::PEMILIK_KLAIM => crate::repositories::KlaimRepository::new(st.db.clone()).find_klaim(pemilik_id).await?.is_some(),
+        validasi::PEMILIK_PELATIHAN => crate::repositories::PelatihanRepository::new(st.db.clone()).find(pemilik_id).await?.is_some(),
         _ => CutiRepository::new(st.db.clone()).find_by_id(pemilik_id).await?.is_some(),
     };
     if ada { Ok(()) } else { Err(AppError::not_found("pemilik dokumen tidak ditemukan")) }
@@ -177,6 +178,9 @@ pub async fn upload_perjalanan(State(st): State<AppState>, user: AuthUser, Path(
 pub async fn upload_klaim(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, multipart: Multipart) -> AppResult<Json<DokumenResponse>> {
     unggah(&st, &user, validasi::PEMILIK_KLAIM, &id, multipart).await
 }
+pub async fn upload_pelatihan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, multipart: Multipart) -> AppResult<Json<DokumenResponse>> {
+    unggah(&st, &user, validasi::PEMILIK_PELATIHAN, &id, multipart).await
+}
 
 async fn daftar(st: &AppState, user: &AuthUser, pemilik_tipe: &str, raw_id: &str) -> AppResult<Json<Vec<DokumenResponse>>> {
     let pemilik_id = validasi::parse_id(raw_id, "id pemilik dokumen")?;
@@ -220,6 +224,9 @@ pub async fn list_perjalanan(State(st): State<AppState>, user: AuthUser, Path(id
 pub async fn list_klaim(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
     daftar(&st, &user, validasi::PEMILIK_KLAIM, &id).await
 }
+pub async fn list_pelatihan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
+    daftar(&st, &user, validasi::PEMILIK_PELATIHAN, &id).await
+}
 
 /// Hak unduh peran non-pengelola (lihat aturan di kepala modul).
 async fn boleh_unduh(st: &AppState, user: &AuthUser, doc: &crate::entities::dokumen::Model) -> AppResult<bool> {
@@ -238,6 +245,10 @@ async fn boleh_unduh(st: &AppState, user: &AuthUser, doc: &crate::entities::doku
         validasi::PEMILIK_KLAIM => {
             let klaim = crate::repositories::KlaimRepository::new(st.db.clone()).find_klaim(doc.pemilik_id).await?;
             Ok(match klaim { Some(k) => user.karyawan_id == Some(k.karyawan_id), None => false })
+        }
+        validasi::PEMILIK_PELATIHAN => {
+            let pelatihan = crate::repositories::PelatihanRepository::new(st.db.clone()).find(doc.pemilik_id).await?;
+            Ok(match pelatihan { Some(p) => user.karyawan_id == Some(p.karyawan_id), None => false })
         }
         _ => Ok(false),
     }

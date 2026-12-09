@@ -7,11 +7,25 @@ pub struct KaryawanRepository { db: DatabaseConnection }
 impl KaryawanRepository {
     pub fn new(db: DatabaseConnection) -> Self { Self { db } }
     pub async fn list(&self, search: Option<&str>, divisi: Option<&str>, status: Option<&str>) -> Result<Vec<karyawan::Model>, DbErr> {
+        self.list_cabang(search, divisi, status, None).await
+    }
+    /// Seperti list() + filter cabang (migrasi 018). Filter cabang
+    /// hanya menyaring tampilan — bukan isolasi data.
+    pub async fn list_cabang(&self, search: Option<&str>, divisi: Option<&str>, status: Option<&str>, cabang_id: Option<i32>) -> Result<Vec<karyawan::Model>, DbErr> {
         let mut q = karyawan::Entity::find();
         if let Some(s) = search { if !s.is_empty() { q = q.filter(karyawan::Column::Nama.like(format!("%{s}%"))); } }
         if let Some(d) = divisi { if !d.is_empty() { q = q.filter(karyawan::Column::Divisi.eq(d)); } }
         if let Some(s) = status { if !s.is_empty() { q = q.filter(karyawan::Column::Status.eq(s)); } }
+        if let Some(c) = cabang_id { q = q.filter(karyawan::Column::CabangId.eq(c)); }
         q.order_by_asc(karyawan::Column::Id).all(&self.db).await
+    }
+    /// Tetapkan cabang (dipakai seed contoh migrasi 018).
+    pub async fn set_cabang(&self, id: i32, cabang_id: Option<i32>) -> Result<(), DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(()) };
+        let mut a: karyawan::ActiveModel = m.into();
+        a.cabang_id = Set(cabang_id);
+        a.update(&self.db).await?;
+        Ok(())
     }
     pub async fn find_by_id(&self, id: i32) -> Result<Option<karyawan::Model>, DbErr> {
         karyawan::Entity::find_by_id(id).one(&self.db).await
@@ -57,6 +71,7 @@ impl KaryawanRepository {
             atasan_id: Set(i.atasan_id),
             jenis_kelamin: Set(i.jenis_kelamin.clone()),
             provinsi: Set(i.provinsi.clone()), kabupaten_kota: Set(i.kabupaten_kota.clone()),
+            cabang_id: Set(i.cabang_id),
             ..Default::default()
         }.insert(&self.db).await
     }
@@ -78,6 +93,7 @@ impl KaryawanRepository {
         a.atasan_id = Set(i.atasan_id);
         a.jenis_kelamin = Set(i.jenis_kelamin.clone());
         a.provinsi = Set(i.provinsi.clone()); a.kabupaten_kota = Set(i.kabupaten_kota.clone());
+        a.cabang_id = Set(i.cabang_id);
         Ok(Some(a.update(&self.db).await?))
     }
     /// Tetapkan atasan langsung (dipakai seed data contoh; jalur

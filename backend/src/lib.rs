@@ -182,6 +182,39 @@ pub fn build_app(state: AppState) -> Router {
         // Audit log (migrasi 017) — khusus Admin HR.
         .route("/audit", get(handlers::audit::list))
         .route("/audit/entitas", get(handlers::audit::entitas))
+        // Cabang (migrasi 018) — master data ringan, BUKAN
+        // multi-tenant; DELETE -> 405 (nonaktifkan lewat status).
+        .route("/cabang", get(handlers::cabang::list).post(handlers::cabang::create))
+        .route("/cabang/:id", put(handlers::cabang::update)
+            .delete(handlers::cabang::hapus_tidak_didukung))
+        .route("/cabang/:id/status", put(handlers::cabang::set_aktif))
+        // THR (migrasi 019): jadwal + penerima snapshot;
+        // DELETE -> 405.
+        .route("/thr", get(handlers::thr::list).post(handlers::thr::create))
+        .route("/thr/:id", get(handlers::thr::detail)
+            .delete(handlers::thr::hapus_tidak_didukung))
+        .route("/thr/:id/penerima", get(handlers::thr::penerima))
+        .route("/thr/:id/hitung-ulang", post(handlers::thr::hitung_ulang))
+        .route("/thr/:id/status", put(handlers::thr::update_status))
+        // Pesangon (migrasi 020): referensi PP 35/2021 +
+        // kalkulator + catatan; DELETE -> 405.
+        .route("/pesangon/referensi", get(handlers::pesangon::referensi))
+        .route("/pesangon/hitung", post(handlers::pesangon::hitung_preview))
+        .route("/pesangon", get(handlers::pesangon::list).post(handlers::pesangon::create))
+        .route("/pesangon/:id", axum::routing::delete(handlers::pesangon::hapus_tidak_didukung))
+        .route("/pesangon/:id/status", put(handlers::pesangon::update_status))
+        // Pelatihan & sertifikasi (migrasi 021) + dokumen
+        // sertifikat (pemilik PELATIHAN); DELETE -> 405.
+        .route("/pelatihan", get(handlers::pelatihan::list).post(handlers::pelatihan::create))
+        .route("/pelatihan/:id", put(handlers::pelatihan::update)
+            .delete(handlers::pelatihan::hapus_tidak_didukung))
+        .route("/pelatihan/:id/dokumen", get(handlers::dokumen::list_pelatihan)
+            .post(handlers::dokumen::upload_pelatihan).layer(DefaultBodyLimit::disable()))
+        // Permintaan hak subjek data UU PDP (migrasi 022) —
+        // khusus Admin HR; DELETE -> 405.
+        .route("/pdp", get(handlers::pdp::list).post(handlers::pdp::create))
+        .route("/pdp/:id", axum::routing::delete(handlers::pdp::hapus_tidak_didukung))
+        .route("/pdp/:id/status", put(handlers::pdp::update_status))
         .route("/health", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }));
 
     Router::new().nest("/api", api).layer(cors).with_state(state)

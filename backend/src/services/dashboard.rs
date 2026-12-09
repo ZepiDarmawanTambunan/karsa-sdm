@@ -118,9 +118,36 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
         &karyawan_repo.list(None, None, None).await?, &baris_upah, tahun_ini,
     );
 
+    // Hitungan per cabang (migrasi 018): karyawan selain Nonaktif
+    // dikelompokkan per cabang_id; tanpa cabang dihitung terpisah.
+    let semua_karyawan = karyawan_repo.list(None, None, None).await?;
+    let cabang_repo = crate::repositories::CabangRepository::new(db.clone());
+    let mut per_cabang: Vec<crate::models::CabangRingkasan> = Vec::new();
+    for c in cabang_repo.list().await? {
+        let jumlah = semua_karyawan.iter().filter(|k| k.cabang_id == Some(c.id) && k.status != "Nonaktif").count() as i64;
+        per_cabang.push(crate::models::CabangRingkasan { cabang_id: Some(c.id), nama: c.nama.clone(), jumlah });
+    }
+    let tanpa_cabang = semua_karyawan.iter().filter(|k| k.cabang_id.is_none() && k.status != "Nonaktif").count() as i64;
+    if tanpa_cabang > 0 {
+        per_cabang.push(crate::models::CabangRingkasan { cabang_id: None, nama: "Belum ditentukan".to_string(), jumlah: tanpa_cabang });
+    }
+
+    // Sertifikat mendekati kedaluwarsa (migrasi 021): status
+    // terhitung MENDEKATI_KEDALUWARSA (<= 60 hari) dari berlaku_sampai.
+    let pelatihan_repo = crate::repositories::PelatihanRepository::new(db.clone());
+    let mut sertifikat_mendekati = Vec::new();
+    for p in pelatihan_repo.list_berlaku().await? {
+        let berlaku = p.berlaku_sampai.as_deref().and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+        if crate::services::pelatihan::status_sertifikat(berlaku, today) == "MENDEKATI_KEDALUWARSA" {
+            let k = karyawan_repo.find_by_id(p.karyawan_id).await?;
+            sertifikat_mendekati.push(crate::services::pelatihan::pelatihan_response(&p, k.as_ref(), today));
+        }
+    }
+
     Ok(DashboardResponse {
         total_karyawan, hadir_hari_ini, sedang_cuti, lowongan_aktif, pengajuan_menunggu_jumlah,
         grafik_kehadiran: grafik, onboarding, persetujuan_menunggu, jadwal_wawancara,
         kontrak_segera_berakhir, sp_aktif, karyawan_di_bawah_umk, klaim_menunggu_jumlah,
+        per_cabang, sertifikat_mendekati,
     })
 }

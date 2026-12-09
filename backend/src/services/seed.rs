@@ -16,7 +16,7 @@ fn kin(nama: &str, email: &str, tel: &str, divisi: &str, jabatan: &str, status: 
         status_ptkp: None, npwp: None, kelas_risiko_jkk: None,
         ikut_bpjs_kes: None, ikut_bpjs_tk: None, nama_bank: None,
         rekening_bank: None, atasan_id: None,
-        jenis_kelamin: None, provinsi: None, kabupaten_kota: None,
+        jenis_kelamin: None, provinsi: None, kabupaten_kota: None, cabang_id: None,
     }
 }
 

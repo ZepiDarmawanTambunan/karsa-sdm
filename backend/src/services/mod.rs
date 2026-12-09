@@ -15,3 +15,6 @@ pub mod upah;
 pub mod karier;
 pub mod klaim;
 pub mod rekap;
+pub mod thr;
+pub mod pesangon;
+pub mod pelatihan;

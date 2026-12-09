@@ -59,6 +59,14 @@ pub const KATEGORI_CUTI: [&str; 2] = ["Surat Dokter", "Bukti Lainnya"];
 pub const KATEGORI_DINAS: [&str; 4] = ["Surat Tugas", "Bukti Transport", "Bukti Penginapan", "Lainnya"];
 /// Kategori lampiran klaim reimbursement (migrasi 016).
 pub const KATEGORI_KLAIM: [&str; 2] = ["Bukti Klaim", "Lainnya"];
+/// Pemilik dokumen pelatihan (migrasi 021): sertifikat pelatihan.
+pub const PEMILIK_PELATIHAN: &str = "PELATIHAN";
+pub const KATEGORI_PELATIHAN: [&str; 2] = ["Sertifikat", "Lainnya"];
+/// Jenis & status permintaan hak subjek data UU PDP (migrasi 022).
+pub const JENIS_PDP: [&str; 4] = ["AKSES", "PERBAIKAN", "PENGHAPUSAN", "KEBERATAN"];
+pub const STATUS_PDP: [&str; 4] = ["MENUNGGU", "DIPROSES", "SELESAI", "DITOLAK"];
+/// Status jadwal THR & catatan pesangon (migrasi 019/020).
+pub const STATUS_TERBAYAR: [&str; 2] = ["RENCANA", "TERBAYAR"];
 /// Batas ukuran berkas dokumen: 5 MB.
 pub const MAKS_UKURAN_DOKUMEN: usize = 5 * 1024 * 1024;
 
@@ -70,6 +78,7 @@ pub fn validasi_kategori_dokumen(pemilik_tipe: &str, kategori: &str) -> AppResul
         PEMILIK_CUTI => &KATEGORI_CUTI,
         PEMILIK_DINAS => &KATEGORI_DINAS,
         PEMILIK_KLAIM => &KATEGORI_KLAIM,
+        PEMILIK_PELATIHAN => &KATEGORI_PELATIHAN,
         _ => return Err(AppError::bad("tipe pemilik dokumen tidak valid")),
     };
     validasi_enum(kategori, "kategori", daftar)
@@ -571,4 +580,70 @@ pub fn validasi_akun(nama: &str, email: &str, peran: &str) -> AppResult<()> {
     wajib_maks(nama, "nama", 100)?;
     validasi_email(email)?;
     validasi_peran(peran)
+}
+
+// ---------- Cabang, THR, pesangon, pelatihan, PDP (migrasi 018-022) ----------
+
+pub fn validasi_cabang(i: &crate::models::CabangInput) -> AppResult<()> {
+    wajib_maks(&i.nama, "nama cabang", 100)?;
+    wajib_maks(&i.kota, "kota", 100)?;
+    if let Some(a) = &i.alamat { maks(a, "alamat", 255)?; }
+    Ok(())
+}
+
+pub fn validasi_jadwal_thr(i: &crate::models::JadwalThrInput) -> AppResult<()> {
+    use chrono::Datelike;
+    if i.tahun < 2000 || i.tahun > 2100 {
+        return Err(AppError::bad("tahun jadwal THR harus antara 2000 dan 2100"));
+    }
+    let tgl = validasi_tanggal(&i.tanggal_bayar, "tanggal_bayar")?;
+    if tgl.year() != i.tahun {
+        return Err(AppError::bad("tanggal_bayar harus berada pada tahun jadwal"));
+    }
+    if let Some(k) = &i.keterangan { maks(k, "keterangan", 255)?; }
+    Ok(())
+}
+
+pub fn validasi_status_terbayar(status: &str, label: &str) -> AppResult<()> {
+    validasi_enum(status, label, &STATUS_TERBAYAR)
+}
+
+pub fn validasi_pesangon_hitung(i: &crate::models::PesangonHitungInput) -> AppResult<()> {
+    validasi_id(i.karyawan_id, "karyawan_id")?;
+    validasi_tanggal(&i.tanggal_phk, "tanggal_phk")?;
+    wajib_maks(&i.alasan_kode, "alasan_kode", 40)?;
+    if let Some(g) = i.penggantian_hak {
+        if g < 0 { return Err(AppError::bad("penggantian_hak tidak boleh negatif")); }
+    }
+    if let Some(k) = &i.keterangan { maks(k, "keterangan", 255)?; }
+    Ok(())
+}
+
+pub fn validasi_pelatihan(i: &crate::models::PelatihanInput) -> AppResult<()> {
+    validasi_id(i.karyawan_id, "karyawan_id")?;
+    wajib_maks(&i.nama_pelatihan, "nama_pelatihan", 200)?;
+    wajib_maks(&i.penyelenggara, "penyelenggara", 150)?;
+    let mulai = validasi_tanggal(&i.tanggal_mulai, "tanggal_mulai")?;
+    let selesai = validasi_tanggal(&i.tanggal_selesai, "tanggal_selesai")?;
+    if selesai < mulai {
+        return Err(AppError::bad("tanggal_selesai tidak boleh sebelum tanggal_mulai"));
+    }
+    if let Some(n) = &i.nomor_sertifikat { maks(n, "nomor_sertifikat", 100)?; }
+    if let Some(b) = &i.berlaku_sampai {
+        if !b.is_empty() { validasi_tanggal(b, "berlaku_sampai")?; }
+    }
+    if let Some(k) = &i.keterangan { maks(k, "keterangan", 255)?; }
+    Ok(())
+}
+
+pub fn validasi_pdp(i: &crate::models::PdpInput) -> AppResult<()> {
+    wajib_maks(&i.subjek_nama, "subjek_nama", 150)?;
+    validasi_enum(&i.jenis, "jenis", &JENIS_PDP)?;
+    validasi_tanggal(&i.tanggal, "tanggal")?;
+    if let Some(k) = &i.keterangan { maks(k, "keterangan", 500)?; }
+    Ok(())
+}
+
+pub fn validasi_status_pdp(status: &str) -> AppResult<()> {
+    validasi_enum(status, "status", &STATUS_PDP)
 }
