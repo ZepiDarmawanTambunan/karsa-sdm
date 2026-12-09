@@ -288,6 +288,49 @@ ada pendaftaran mandiri.
   dashboard menampilkan hitungan per cabang. Semua peran tetap
   melihat semua cabang (bukan isolasi data).
 
+### 16. Absensi online — foto + GPS (migrasi 023)
+
+> **Syarat browser:** kamera (`getUserMedia`) dan geolocation
+> hanya bekerja di **konteks aman** — `https://` atau
+> `http://localhost`. Membuka web dari HP lewat alamat IP LAN
+> (mis. `http://192.168.1.10:3000`) tanpa HTTPS akan membuat
+> browser **memblokir kamera & GPS**; panel menampilkan pesan
+> bahwa foto wajib dan mengarahkan ke pencatatan manual oleh HR.
+> Untuk uji dari HP, gunakan tunnel/domain HTTPS atau jalankan
+> di laptop yang sama (localhost).
+
+1. Login sebagai **karyawan@karsa.id** → menu **Absensi**: panel
+   "Absensi Online — Foto & GPS" tampil (bukan lagi kartu
+   pencatatan manual). Status awal hari ini: baris seed hari ini
+   berstatus Alpa tanpa jam masuk, jadi tombol **ABSEN MASUK**
+   aktif dan absen online akan mengisi baris itu.
+2. Klik **ABSEN MASUK** → izinkan kamera & lokasi: pratinjau
+   kamera tampil, status GPS berubah "Lokasi didapat" (atau
+   "gagal/ditolak" — absensi tetap bisa lanjut). Klik
+   **Ambil Foto** → pratinjau foto → **Kirim Absen Masuk**:
+   ringkasan menunjukkan jam, status (Hadir/Terlambat dari
+   jadwal), dan penanda lokasi bila fitur lokasi aktif.
+3. Klik **ABSEN KELUAR** → ulangi ambil foto → kirim: status
+   hari ini berubah menjadi sudah masuk & keluar lengkap.
+   Mengirim absen masuk/keluar dua kali ditolak server (409).
+4. Sebagai **Admin HR**: tabel Rekap Absensi memuat thumbnail
+   foto masuk & keluar pada baris hari ini — klik untuk ukuran
+   penuh. Bila parameter lokasi kantor aktif, sel Lokasi juga
+   punya tautan **🗺️ Peta** ke Google Maps.
+5. Uji penanda lokasi: Parameter → atur `kantor.lat/long` ke
+   koordinat kantor Anda & `kantor.radius_meter` 200 → absen
+   online dari lokasi itu: penanda **Dalam Radius**; coba dari
+   lokasi jauh (atau koordinat perangkat berbeda): **Luar
+   Radius**. Tolak izin lokasi → **Tanpa Lokasi**, absensi tetap
+   tercatat.
+6. Uji foto tidak wajib: Parameter → `absensi.foto_wajib` ubah
+   ke `0` (isi alasan) → login karyawan: panel menawarkan kirim
+   tanpa foto; absensi diterima dan kolom foto kosong. Kembalikan
+   ke `1` sesudahnya.
+7. Foto absensi **tidak** muncul di Arsip Dokumen (menu Dokumen)
+   — foto hanya hidup di baris absensi dan endpoint fotonya;
+   karyawan lain yang mencoba membuka URL foto mendapat 403.
+
 ## Menjalankan test otomatis (opsional)
 
 ```bash
@@ -300,10 +343,12 @@ KARSA_TEST_MYSQL_BASE=mysql://karsa:password-anda@127.0.0.1:3306 \
 # Setelah suite MySQL: DROP DATABASE untuk tiap karsa_test_% .
 ```
 
-Hasil terverifikasi di VM agent (2026-12-08): **28 test unit + 23
-test integrasi lulus di SQLite dan di MySQL 8.0.44**, termasuk kedua
-kriteria angka payroll di atas dan rekonsiliasi Desember
-(PPh Rp423.212 untuk kasus Contoh 1 setahun penuh).
+Hasil terverifikasi di VM agent (terbaru 2026-12-09, migrasi
+023): **36 test unit + 42 test integrasi lulus di SQLite dan di
+MySQL 8.0.44**, termasuk kedua kriteria angka payroll di atas,
+rekonsiliasi Desember (PPh Rp423.212 untuk kasus Contoh 1
+setahun penuh), dan 3 test absensi online foto + GPS (alur penuh,
+validasi & penolakan, foto tidak wajib).
 
 ## Catatan kejujuran
 

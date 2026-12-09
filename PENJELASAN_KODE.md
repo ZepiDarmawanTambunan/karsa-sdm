@@ -1127,3 +1127,92 @@ Master data biasa + `karyawan.cabang_id`. Filter daftar karyawan
 penyaringan per peran, tidak ada perubahan otorisasi — semua
 peran melihat semua cabang. Ini SENGAJA bukan multi-tenant;
 isolasi antar perusahaan tetap menunggu keputusan user.
+
+## 18. Absensi online: foto kamera + GPS (migrasi 023)
+
+### A. Data (`migrations/*/023_absensi_foto.sql`)
+
+Satu-satunya perubahan skema: `absensi.foto_masuk` &
+`absensi.foto_keluar` (VARCHAR/TEXT nullable) — path relatif berkas
+foto di folder unggahan, format `absensi/<uuid>.<ekstensi>`.
+Struktur absensi memang satu baris per karyawan per hari
+(jam_masuk & jam_keluar sebaris), jadi dua kolom ini menampung
+foto masuk dan foto keluar hari itu. Baris lama & baris absensi
+manual: NULL. Foto absensi **bukan dokumen**: tidak ada baris di
+tabel `dokumen`, tidak tampil di Arsip Dokumen, dan nama fisiknya
+tidak pernah keluar dalam respons — respons hanya memuat
+`foto_masuk_url`/`foto_keluar_url` (URL endpoint ber-token).
+
+### B. Endpoint self-service (`handlers/absensi.rs`)
+
+`POST /absensi/masuk-online` & `POST /absensi/keluar-online`
+(multipart: `foto`, `lat`, `long`). Keputusan-keputusan yang
+ditegakkan di handler:
+
+- **Selalu untuk pemanggil sendiri.** Endpoint tidak membaca
+  `karyawan_id` dari klien (field itu diabaikan secara eksplisit);
+  karyawan diambil dari `AuthUser.karyawan_id`. Hanya peran
+  **Karyawan** yang boleh memakai endpoint ini (403 untuk Admin
+  HR/Manajer — mereka tetap memakai pencatatan manual
+  `/absensi/checkin|checkout`, yang tidak berubah perilakunya).
+- **Foto divalidasi seperti dokumen**: dibaca streaming per chunk,
+  berhenti > 5 MB → 413, total body > 25 MB → 413; tipe dari
+  **magic bytes** dan hanya JPEG/PNG yang diterima (selain itu
+  415). Nama simpan UUID + ekstensi dari deteksi magic, disimpan
+  di subfolder `absensi/` pada `upload_dir` yang sama.
+- **Duplikat tegas (berbeda dari check-in manual yang idempoten):**
+  masuk kedua di hari yang sama → **409 CONFLICT**; keluar kedua
+  → 409; keluar sebelum masuk → **404** (selaras pesan check-out
+  manual "lakukan check-in dulu"). Baris hari ini yang sudah
+  tercatat **Izin/Dinas** → 409. Baris kosong tanpa jam masuk
+  (mis. "Alpa" bawaan seed) **diisi** (`AbsensiRepository::isi_masuk`)
+  — satu hari tetap satu baris.
+- **Keterlambatan & lembur memakai logika yang sama persis**
+  dengan jalur manual: resolusi jadwal (roster > pola tetap) +
+  snapshot jadwal untuk masuk; hitung lembur dari snapshot baris
+  untuk keluar; baris kemarin lintas tengah malam dapat ditutup
+  pagi ini; jam keluar lebih awal dari jam masuk (hari sama) →
+  400. Karyawan Nonaktif → 400 (aturan lama).
+- **Lokasi memakai helper yang sama** (`proses_lokasi`, hasil
+  refaktor dari check-in manual): parameter `kantor.*`, haversine,
+  penanda DALAM_RADIUS/LUAR_RADIUS/TANPA_LOKASI; tanpa koordinat
+  → TANPA_LOKASI dan absensi tetap diterima. Snapshot lokasi
+  utama adalah milik absen **masuk**; absen keluar hanya mengisi
+  penanda bila baris belum memilikinya.
+
+### C. Parameter `absensi.foto_wajib`
+
+Kunci baru kelompok **Lainnya** (seed di `PARAM_BAWAAN`, nilai
+bawaan `1`, rentang sah 0–1, satuan YA/TIDAK). Bila Admin HR
+mematikannya (`0`), endpoint online menerima tanpa foto
+(`foto_masuk/foto_keluar` NULL) untuk perangkat tanpa kamera.
+Penegakan di backend (`siapkan_online`): parameter tak terbaca →
+dianggap wajib. Mengubahnya membuat versi parameter baru seperti
+kunci lain (tercatat di riwayat & audit).
+
+### D. Pengambilan foto (`GET /absensi/:id/foto/masuk|keluar`)
+
+Otorisasi per berkas: pemilik sendiri (`AuthUser.karyawan_id` =
+karyawan baris), **atasan langsung** karyawan itu, Admin HR, dan
+Manajer boleh; karyawan lain → 403; baris/foto tidak ada → 404;
+jenis selain masuk/keluar → 400. Respons `image/jpeg|png` dengan
+disposisi inline. Karena perlu header Authorization, frontend
+mengambilnya sebagai blob (`api.blobUrl`) untuk thumbnail &
+lightbox — bukan `<img src>` langsung.
+
+### E. Frontend (`web/src/app/absensi/page.tsx`)
+
+- Peran **Karyawan** melihat **Panel Absensi Online** (bukan lagi
+  kartu pencatatan manual): status hari ini dari baris miliknya,
+  tombol besar ABSEN MASUK/ABSEN KELUAR, alur kamera
+  `getUserMedia` (pratinjau video → Ambil Foto → canvas → JPEG)
+  dan status GPS `navigator.geolocation`. Kamera ditolak/tidak
+  tersedia → pesan eksplisit bahwa foto wajib + jalur darurat
+  (pencatatan manual oleh HR / parameter dimatikan). Panel membaca
+  `absensi.foto_wajib` dari `GET /parameter` untuk menawarkan
+  "Kirim tanpa foto" hanya bila diizinkan.
+- Semua peran: tabel rekap kini punya kolom **Foto** (thumbnail
+  masuk & keluar, klik → lightbox ukuran penuh) dan tautan
+  **🗺️ Peta** (Google Maps dari koordinat snapshot) di sel Lokasi.
+  Filter & linimasa yang ada tidak berubah; pola jam kerja &
+  roster tetap seperti sebelumnya.

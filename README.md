@@ -403,6 +403,86 @@ Detail teknis: PENJELASAN_KODE.md §17.
   2 pelatihan contoh (sertifikat Dewi berlaku s.d. ±45 hari →
   MENDEKATI_KEDALUWARSA); 1 permintaan PDP contoh (MENUNGGU).
 
+## Absensi Online — Foto + GPS (ronde 2026-12-09 malam, migrasi 023)
+
+Detail teknis: PENJELASAN_KODE.md §18. Skenario uji manual:
+PANDUAN_TESTING_LOKAL.md §16.
+
+- **Absen masuk & keluar dari perangkat karyawan sendiri.**
+  Endpoint self-service `POST /absensi/masuk-online` &
+  `POST /absensi/keluar-online` (multipart: foto + koordinat
+  opsional), khusus peran **Karyawan** dan selalu untuk karyawan
+  yang tertaut ke akun pemanggil — `karyawan_id` dari klien
+  diabaikan. Admin HR/Manajer tetap memakai pencatatan manual.
+- **Foto wajib dari kamera.** Validasi sama seperti dokumen:
+  magic bytes JPEG/PNG saja, maks 5 MB (selain itu 415, terlalu
+  besar 413); disimpan `uploads/absensi/<uuid>.<ekst>` dan path
+  relatifnya di kolom baru `absensi.foto_masuk`/`foto_keluar`
+  (migrasi 023). Foto **bukan** dokumen — tidak tampil di Arsip
+  Dokumen. Duplikat masuk/keluar di hari yang sama → **409**;
+  keluar sebelum masuk → 404; baris kosong (mis. Alpa) diisi,
+  baris Izin/Dinas → 409. Keterlambatan, snapshot jadwal, lembur,
+  dan karyawan Nonaktif memakai aturan yang sudah ada.
+- **GPS memakai penanda lokasi yang ada** (parameter `kantor.*`):
+  koordinat dikirim → DALAM_RADIUS/LUAR_RADIUS; tidak dikirim →
+  TANPA_LOKASI dan absensi tetap diterima.
+- **Foto hanya bisa dibuka yang berhak**: pemilik, atasan
+  langsung, Admin HR, Manajer lewat
+  `GET /absensi/:id/foto/masuk|keluar` (karyawan lain → 403).
+  Rekap absensi menampilkan thumbnail foto (klik = ukuran penuh)
+  dan tautan Google Maps dari koordinat snapshot.
+- **Parameter baru `absensi.foto_wajib`** (kelompok Lainnya,
+  bawaan aktif): bila dimatikan Admin HR, endpoint online
+  menerima absensi tanpa foto (perangkat tanpa kamera).
+- **Panel web untuk Karyawan**: status hari ini + tombol besar
+  ABSEN MASUK/KELUAR yang membuka kamera perangkat
+  (getUserMedia → pratinjau → ambil foto → kirim) dan status GPS.
+  Kamera ditolak → pesan jelas + jalur darurat pencatatan manual
+  oleh HR. Catatan konteks aman (localhost/HTTPS) ada di
+  PANDUAN §16.
+
+## Verifikasi ronde absensi online foto + GPS (2026-12-09 malam, migrasi 023)
+
+- **cargo test SQLite: 36/36 unit + 42/42 integrasi hijau**
+  (39 integrasi lama tetap hijau + 3 baru:
+  `absensi_online_alur_penuh_foto_dan_gps`,
+  `absensi_online_validasi_penolakan_dan_atasan`,
+  `absensi_online_saat_foto_tidak_wajib` — mencakup foto JPEG/PNG
+  tersimpan & byte identik saat diambil, 415 bukan gambar, 400
+  tanpa foto saat wajib, 409 duplikat masuk/keluar, 404 keluar
+  sebelum masuk, 403 Admin memakai endpoint online, 403 karyawan
+  lain membuka foto, atasan boleh, Nonaktif 400, LUAR_RADIUS,
+  TANPA_LOKASI, `karyawan_id` klien diabaikan, parameter
+  `absensi.foto_wajib=0` menerima tanpa foto).
+- **cargo test MySQL 8.0.44: 36/36 unit + 42/42 integrasi hijau**
+  (exit 0; biner integrasi 3.115 detik). Satu run pertama hilang
+  karena restart runtime VM (hasil tak tersimpan) — suite
+  dijalankan ulang penuh dengan keluaran ke berkas log.
+- **Migrasi 023 teruji dua arah:** dari DB kosong (001→023 kedua
+  dialek, lewat seluruh suite) dan **upgrade DB berpenduduk**:
+  karsa_db (022, 105 absensi, 16 karyawan, 3 pengguna) naik ke
+  023 — data lama utuh, kolom foto NULL di semua baris lama,
+  parameter `absensi.foto_wajib=1` terseed.
+- **E2E curl di MySQL: 17/17 PASS** — login admin & karyawan,
+  parameter kantor diaktifkan, masuk-online (foto + koordinat
+  dekat → DALAM_RADIUS), foto diambil Admin (200, byte identik),
+  karyawan lain 403, duplikat 409, keluar-online lengkap, baris
+  absensi hari ini utuh.
+- **npm run build: 27 rute.** **Uji browser lokal 16/16 PASS,
+  0 error konsol aplikasi** (Chromium + CDP, kamera palsu
+  `--use-fake-device-for-media-stream` + override geolocation):
+  login Karyawan → panel absensi online → pratinjau kamera →
+  "Lokasi didapat" → ambil foto → kirim → "Absen masuk tercatat
+  … lokasi: Dalam Radius", status hari ini berubah, thumbnail
+  foto tampil di rekap; baris DB terverifikasi DALAM_RADIUS
+  dengan koordinat override & path foto terisi. Satu-satunya
+  bunyi konsol adalah kegagalan memuat Google Fonts lewat proxy
+  sandbox VM (ERR_TUNNEL_CONNECTION_FAILED) — batas lingkungan
+  yang sama seperti ronde sebelumnya, bukan error aplikasi.
+  Catatan lingkungan uji: izin geolocation Chromium build ini
+  menolak grant CDP, jadi izin ditanam lewat preferensi profil
+  uji; di perangkat nyata izin diminta browser seperti biasa.
+
 ## Verifikasi ronde pelengkapan + perluasan (2026-12-09, migrasi 013–022)
 
 - **cargo test SQLite: 36/36 unit + 39/39 integrasi hijau**
