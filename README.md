@@ -352,6 +352,80 @@ Detail teknis: PENJELASAN_KODE.md §16. Skenario uji: PANDUAN_TESTING_LOKAL.md.
   check-in **tetap berhasil** sebagai TANPA_LOKASI; lokasi tidak
   pernah menolak absensi. Penanda tampil di rekap absensi.
 
+## Perluasan THR, Pesangon, Pelatihan, PDP, Cabang (ronde 2026-12-09 sore, migrasi 018–022)
+
+Menyamakan aplikasi asli dengan prototipe yang dilengkapi.
+Detail teknis: PENJELASAN_KODE.md §17.
+
+- **THR (migrasi 019).** Jadwal per tahun (tanggal bayar diatur
+  Admin HR) + daftar penerima bersnapshot. Perhitungan
+  Permenaker 6/2016: masa kerja ≥ 12 bulan = 1× upah sebulan;
+  1–<12 bulan = prorata masa_kerja/12 × upah sebulan; upah
+  sebulan = gaji pokok + tunjangan **tetap** (komponen penghasilan
+  ber-flag `tetap`). Status RENCANA/TERBAYAR; hitung ulang hanya
+  selama RENCANA. THR TERBAYAR masuk payroll bulan tanggal bayar
+  sebagai penghasilan **kena pajak** yang digabung ke bruto bulan
+  pembayaran (tarif TER bulan itu). **Catatan pajak:** file proyek
+  tidak mendokumentasikan perlakuan khusus THR, jadi pilihan ini
+  (penghasilan kena pajak biasa di bulan pembayaran) **perlu
+  konfirmasi konsultan pajak** sebelum produksi. Halaman `/thr`.
+- **Pesangon (migrasi 020).** Kalkulator + catatan PHK. Tabel
+  masa kerja PP 35/2021 Pasal 40 (pesangon 1–9 bulan, UPMK
+  2–10 bulan) dan pengali 14 alasan PHK (ringkasan Pasal 41–56)
+  adalah **data referensi** yang ditampilkan di halaman
+  `/pesangon`. Catatan menyimpan snapshot penuh (pengali, masa
+  kerja, upah, nominal per komponen, penggantian hak manual,
+  total) berstatus RENCANA/TERBAYAR. Angka pengali adalah
+  ringkasan regulasi — **wajib verifikasi konsultan hukum**
+  sebelum pembayaran nyata.
+- **Pelatihan & sertifikasi (migrasi 021).** CRUD di halaman
+  `/pelatihan` + panel ringkas di modal karyawan + widget
+  dashboard. Status sertifikat dihitung: KEDALUWARSA /
+  MENDEKATI_KEDALUWARSA (≤ 60 hari) / AKTIF. Sertifikat fisik
+  lewat sistem dokumen (pemilik PELATIHAN, kategori "Sertifikat").
+- **Permintaan hak UU PDP (migrasi 022).** Pencatatan proses
+  permintaan AKSES/PERBAIKAN/PENGHAPUSAN/KEBERATAN (khusus
+  Admin HR, tab di halaman Audit). Status SELESAI **tidak**
+  menghapus data inti karyawan secara fisik — tindak lanjutnya
+  penonaktifan/anonimisasi manual oleh Admin HR di luar sistem;
+  tabel ini hanya mencatat prosesnya.
+- **Cabang ringan (migrasi 018).** Master data cabang (CRUD
+  Admin HR di halaman Parameter) + `karyawan.cabang_id` +
+  pemilih & filter di halaman Karyawan + hitungan per cabang di
+  dashboard. **Batas jelas: ini BUKAN multi-tenant** — tidak ada
+  isolasi data antar cabang dan tidak ada perubahan otorisasi;
+  semua peran tetap melihat semua cabang. Multi-tenant tetap
+  keputusan pending user.
+- **Seed testing tambahan:** referensi pesangon lengkap; 2 cabang
+  (Kantor Pusat Jakarta & Cabang Jambi) + karyawan contoh terbagi
+  menurut provinsinya; jadwal THR tahun berjalan (RENCANA) dengan
+  penerima terhitung; 1 catatan pesangon contoh (RENCANA);
+  2 pelatihan contoh (sertifikat Dewi berlaku s.d. ±45 hari →
+  MENDEKATI_KEDALUWARSA); 1 permintaan PDP contoh (MENUNGGU).
+
+## Verifikasi ronde pelengkapan + perluasan (2026-12-09, migrasi 013–022)
+
+- **cargo test SQLite: 36/36 unit + 39/39 integrasi hijau**
+  (28 unit + 23 integrasi lama tetap hijau; +8 unit & +16
+  integrasi baru untuk modul 013–022, termasuk kriteria: THR
+  prorata 8 bulan × Rp8 jt = Rp5.333.333; pesangon batas tabel
+  PP 35/2021 & contoh 63 bulan = Rp64 jt; kasbon terpotong tepat
+  & regenerate tidak ganda; klaim non-pajak sekali; impor campuran;
+  rekap cocok Contoh 1; self-service 403; lokasi LUAR_RADIUS/
+  TANPA_LOKASI).
+- **cargo test MySQL 8.0.44: 39/39 integrasi hijau** (exit 0,
+  termasuk unit; biner integrasi 2.996 detik).
+- **Uji upgrade DB berpenduduk:** biner baru di atas salinan DB
+  lama (12 migrasi) → migrasi naik ke **17** lalu **22**, data lama
+  utuh (16 karyawan, 3 pengguna, 105 absensi, 5 cuti), seed
+  pelengkap kedua ronde terisi di DB hasil upgrade.
+- **E2E curl di MySQL: 10/10 (ronde A–I) + 11/11 (ronde J–M) PASS**
+  — klaim→payroll, kasbon→payroll, impor, audit, THR→payroll
+  (bruto 13.400.533), pesangon, pelatihan, PDP, cabang.
+- **npm run build: 27 rute.** Uji browser lokal (Chromium +
+  puppeteer): **21/21 langkah (A–I) + 14/14 langkah (J–M) PASS,
+  0 error konsol aplikasi.**
+
 ## Verifikasi (VM agent, oleh koordinator)
 
 - **Ronde pengembangan Indonesia — parameter, payroll resmi, lembur,

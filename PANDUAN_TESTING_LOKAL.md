@@ -251,6 +251,43 @@ ada pendaftaran mandiri.
   di rekap Absensi; tolak izin lokasi → check-in tetap berhasil
   TANPA_LOKASI. Kembalikan radius ke 0 untuk mematikan fitur.
 
+### 13. THR (ronde perluasan 2026-12-09)
+
+- Halaman **THR**: jadwal tahun berjalan (RENCANA, bayar 20 Maret)
+  sudah terseed dengan penerima terhitung. Klik "Penerima" →
+  periksa masa kerja & nominal tiap karyawan.
+- Uji prorata: buat karyawan baru tanggal masuk tepat 8 bulan
+  sebelum tanggal bayar, gaji Rp8 jt → buat jadwal tahun lain →
+  nominalnya **Rp5.333.333** (8/12 × 8 jt).
+- Tandai Terbayar → generate payroll bulan tanggal bayar → slip
+  memuat baris "THR <tahun>" dan bruto pajak naik sebesar THR
+  (kena pajak).
+
+### 14. Pesangon
+
+- Halaman **Pesangon**: tabel referensi PP 35/2021 tampil
+  (pesangon 1–9 bulan, UPMK 2–10 bulan, 14 alasan + pengali).
+- Kalkulator: pilih karyawan masuk ±5 tahun lalu, alasan
+  "Perusahaan tutup bukan karena kerugian", tanggal PHK hari ini
+  → pratinjau menampilkan bulan & nominal per komponen; Simpan →
+  catatan RENCANA muncul; Tandai Terbayar.
+- Ada 1 catatan contoh (RENCANA) untuk Dedi dari seed.
+
+### 15. Pelatihan, PDP, cabang
+
+- **Pelatihan**: sertifikat contoh Dewi berstatus "Mendekati
+  Kedaluwarsa" (≤ 60 hari) dan muncul di widget dashboard; tambah
+  pelatihan dengan berlaku_sampai kemarin → status Kedaluwarsa.
+  Klik "Sertifikat" → unggah PDF sertifikat → tersimpan.
+- **PDP**: menu Audit → tab "Permintaan PDP": ada contoh
+  MENUNGGU; catat permintaan PENGHAPUSAN → Proses → Selesai:
+  tanggal selesai & penangan terisi, dan data karyawan terkait
+  TIDAK terhapus (sesuai catatan di halaman).
+- **Cabang**: Parameter → seksi Cabang (Kantor Pusat & Cabang
+  Jambi terseed); Karyawan → filter Cabang menyaring daftar;
+  dashboard menampilkan hitungan per cabang. Semua peran tetap
+  melihat semua cabang (bukan isolasi data).
+
 ## Menjalankan test otomatis (opsional)
 
 ```bash

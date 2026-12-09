@@ -1047,3 +1047,83 @@ dengan koordinat → jarak haversine ke titik kantor, penanda
 DALAM_RADIUS/LUAR_RADIUS. Koordinat & jarak disimpan sebagai
 snapshot di baris absensi. Tidak ada jalur kode yang menolak
 check-in karena lokasi.
+
+## 17. Perluasan: THR, pesangon, pelatihan & sertifikasi, PDP, cabang (migrasi 018–022)
+
+### A. Migrasi 018–022 (dua dialek, eksplisit)
+
+- **018**: tabel `cabang` + `karyawan.cabang_id` (nullable).
+- **019**: `jadwal_thr` + `thr_penerima` (snapshot + payroll_id).
+- **020**: `ref_pesangon_band`, `ref_upmk_band`, `alasan_phk`,
+  `pesangon` (catatan snapshot penuh).
+- **021**: `pelatihan` (status sertifikat terhitung, tidak disimpan).
+- **022**: `permintaan_pdp`.
+
+### B. THR (`services/thr.rs`)
+
+Rumus Permenaker 6/2016 Pasal 3 sebagai fungsi murni
+(`hitung_thr`): masa kerja ≥ 12 bulan → 1× upah sebulan;
+1–<12 bulan → prorata bulan/12 × upah (dibulatkan); < 1 bulan → 0.
+Masa kerja dihitung dalam **bulan penuh** dari `tanggal_masuk`
+ke `tanggal_bayar` jadwal. **Upah sebulan** (`upah_sebulan`,
+dipakai juga pesangon) = gaji pokok + komponen PENGHASILAN
+ber-flag `tetap` dari penugasan aktif (NOMINAL/PERSEN_POKOK/
+MANUAL bernilai) — flag `tetap` pada definisi komponen adalah
+penanda "tunjangan tetap" yang dimaksud dokumen. Jadwal dibuat
+per tahun (unik per tahun → 409), penerima **dibekukan sebagai
+snapshot** saat buat/hitung-ulang (hanya selama RENCANA).
+Generate payroll menambahkan baris "THR <tahun>" sebagai
+KomponenHitung `kena_pajak=true` untuk jadwal TERBAYAR yang
+tanggal bayarnya jatuh pada periode itu; penerima ditandai
+`payroll_id` sesudahnya. **Perlakuan pajak yang dipilih:** THR
+digabung ke bruto bulan pembayaran (tarif TER bulan itu) —
+didokumentasikan di README sebagai perlu konfirmasi konsultan
+pajak karena file proyek tidak mendokumentasikan perlakuan
+khusus THR.
+
+### C. Pesangon (`services/pesangon.rs`)
+
+Tabel masa kerja PP 35/2021 Pasal 40 ayat (2) & (3) disimpan
+sebagai DATA (`ref_pesangon_band`/`ref_upmk_band`, di-seed dari
+konstanta `PITA_PESANGON`/`PITA_UPMK` yang juga menjadi jangkar
+unit test titik batas: pesangon 11→1, 12→2, 95→8, 96→9;
+UPMK 35→0, 36→2, 287→8, 288→10). Pengali per alasan PHK ada di
+tabel `alasan_phk` (ringkasan Pasal 41–56) dan **ditampilkan**
+di UI. Rumus: nominal = bulan_tabel × pengali_alasan × upah
+sebulan (dibulatkan); total = pesangon + UPMK + penggantian hak
+(manual). `POST /pesangon/hitung` = pratinjau tanpa simpan;
+`POST /pesangon` menyimpan **snapshot penuh** (nama, alasan,
+pengali, masa kerja, upah, bulan & nominal per komponen) agar
+catatan kebal perubahan referensi/gaji. Contoh terdokumentasi
+di unit test: 63 bulan, upah Rp8 jt, pengali 1×/1× →
+pesangon 6 bulan Rp48 jt + UPMK 2 bulan Rp16 jt = Rp64 jt.
+
+### D. Pelatihan & sertifikasi (`services/pelatihan.rs`)
+
+Status sertifikat adalah fungsi murni dari `berlaku_sampai`:
+lewat → KEDALUWARSA; ≤ 60 hari → MENDEKATI_KEDALUWARSA; selain
+itu (termasuk tanpa tanggal) → AKTIF. Dashboard memakai fungsi
+yang sama untuk widgetnya (satu sumber kebenaran). Sertifikat
+fisik memakai sistem dokumen dengan pemilik PELATIHAN dan
+kategori "Sertifikat" (sudah ada di daftar kategori). Peran
+Karyawan hanya melihat pelatihannya sendiri (filter paksa di
+handler, pola self-service §16H).
+
+### E. Permintaan PDP (`handlers/pdp.rs`)
+
+Khusus Admin HR; ditampilkan sebagai tab di halaman Audit.
+`ditangani_oleh` dibekukan sebagai snapshot nama akun pemroses
+saat status meninggalkan MENUNGGU; `tanggal_selesai` terisi saat
+SELESAI. **Keputusan terdokumentasi:** status SELESAI pada jenis
+PENGHAPUSAN tidak menyentuh data inti — tabel ini mencatat
+proses; tindak lanjut penonaktifan/anonimisasi adalah tindakan
+manual Admin HR di luar sistem (prinsip arsip §13 tetap berlaku).
+
+### F. Cabang (`handlers/cabang.rs`)
+
+Master data biasa + `karyawan.cabang_id`. Filter daftar karyawan
+(`list_cabang` di repository) dan hitungan dashboard bersifat
+**tampilan saja**: tidak ada kolom kepemilikan, tidak ada
+penyaringan per peran, tidak ada perubahan otorisasi — semua
+peran melihat semua cabang. Ini SENGAJA bukan multi-tenant;
+isolasi antar perusahaan tetap menunggu keputusan user.
