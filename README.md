@@ -260,6 +260,98 @@ Penerapan penuh dokumen rancangan `RANCANGAN_KARSA_INDONESIA.md`
   contoh, komponen *Tunjangan Jabatan* 10% ditugaskan ke
   Bambang/Budi. Semua seed idempoten.
 
+## Pelengkapan SDM (ronde 2026-12-09, migrasi 013–017)
+
+Melengkapi kekurangan ronde lalu + modul SDM Indonesia yang belum ada.
+Detail teknis: PENJELASAN_KODE.md §16. Skenario uji: PANDUAN_TESTING_LOKAL.md.
+
+- **Edit definisi komponen gaji lengkap.** `PUT /komponen-gaji/:id`
+  kini menerapkan semua field termasuk `aktif`, dan UI menyediakan
+  form edit penuh (nama, jenis, basis, nilai bawaan, kena pajak,
+  dasar BPJS, aktif) dengan validasi yang sama seperti buat baru.
+  Gerbang peran sama dengan buat baru: Admin HR & Manajer.
+- **Gender karyawan & penegakan khusus gender (migrasi 013).**
+  Kolom `jenis_kelamin` (L/P, tervalidasi) di karyawan + form + seed.
+  Pengajuan cuti yang jenisnya ber-`khusus_gender` tidak cocok
+  (mis. Cuti Melahirkan untuk karyawan L) ditolak **400**.
+- **UMP/UMK (migrasi 014).** Tabel master `upah_minimum`
+  (provinsi, kabupaten/kota opsional, tahun, nilai, aktif) + CRUD
+  Admin HR di halaman Parameter. Karyawan punya kolom `provinsi` &
+  `kabupaten_kota` (pemilih dari master). Peringatan otomatis:
+  lencana di daftar karyawan + hitungan dashboard bila gaji pokok
+  karyawan aktif < upah minimum tahun berjalan wilayahnya
+  (kabupaten/kota didahulukan, fallback provinsi).
+  **Seed UMP/UMK 2026** (berlaku 1 Jan 2026, dasar PP 49/2025;
+  diumumkan ±24 Des 2025): DKI Jakarta 5.729.876 (Kepgub 1142/2025),
+  Jambi 3.471.497 (SK Gub 1153/2025), UMK Kota Jambi 3.868.963
+  (SK Gub 1201/KEP.GUB/DISNAKERTRANS-3.3/2025), UMK Muaro Jambi
+  3.651.917, Jawa Barat 2.317.601, Jawa Tengah 2.327.386,
+  DI Yogyakarta 2.417.495, Jawa Timur 2.446.880, Banten 3.100.881,
+  Bali 3.207.459, Sumatera Utara 3.228.949, Sumatera Selatan
+  3.942.963, Riau 3.780.495, Kepulauan Riau 3.879.520,
+  Kalimantan Timur 3.762.431, Sulawesi Selatan 3.921.088,
+  Sulawesi Utara 4.002.630, Lampung 3.047.734. Sumber: kompilasi
+  Kemnaker & Kompas atas SK Gubernur masing-masing provinsi,
+  terverifikasi silang ≥2 sumber, diakses **2026-12-09**. Provinsi
+  yang tidak terverifikasi TIDAK di-seed. Satu karyawan contoh
+  (Eko, Jakarta, Rp5,2 jt) sengaja di bawah UMP DKI agar peringatan
+  terlihat.
+- **Riwayat karier & surat peringatan (migrasi 015).**
+  `riwayat_karier` (tanggal efektif, jenis MUTASI/PROMOSI/DEMOSI/
+  PERUBAHAN_JABATAN/PERUBAHAN_GAJI/LAINNYA, snapshot teks dari→ke,
+  keterangan) dan `surat_peringatan` (SP1/SP2/SP3, tanggal, alasan,
+  berlaku_sampai, status tampilan dihitung AKTIF/DICABUT/DIARSIPKAN;
+  tanpa hapus fisik — hanya cabut/arsip). Panel di modal karyawan;
+  widget dashboard "SP Aktif".
+- **Klaim & kasbon (migrasi 016).** Klaim memakai master
+  `kategori_klaim` (Admin HR dapat menambah), persetujuan berjenjang
+  generik yang sama, lampiran lewat sistem dokumen (pemilik KLAIM,
+  kategori "Bukti Klaim"). Klaim Disetujui final & belum masuk
+  payroll otomatis masuk generate payroll bulan tanggal klaim
+  sebagai penghasilan **non-kena-pajak** (satu baris rincian per
+  klaim, ter-flag `masuk_payroll`, idempoten). Kasbon: sisa =
+  nominal − pembayaran tercatat (`kasbon_pembayaran` unik per
+  payroll); generate memotong `min(cicilan, sisa)` sebagai potongan
+  non-pajak bersnapshot; status menjadi LUNAS saat sisa 0; payroll
+  yang di-generate ulang tidak menggandakan (baris payroll per
+  periode tetap unik per karyawan). Halaman `/klaim` dua tab.
+- **Audit log (migrasi 017).** Tabel `audit_log` ditulis dari
+  lapisan service/handler untuk aksi penting (parameter, karyawan,
+  akun, payroll, keputusan persetujuan, komponen, kontrak, klaim,
+  kasbon, impor). Halaman `/audit` khusus Admin HR (filter entitas
+  + pencarian teks). **Keputusan terdokumentasi: kegagalan menulis
+  audit TIDAK menggagalkan aksi utama** (dicatat ke stderr, aksi
+  lanjut) — audit adalah catatan pendamping, bukan syarat transaksi.
+- **Impor karyawan CSV.** `POST /karyawan/impor` (Admin HR,
+  multipart) + `GET /karyawan/impor/template`. Pemisah `;` atau `,`
+  terdeteksi dari header; validasi per baris memakai validator yang
+  sama dengan form; laporan JSON per baris (berhasil/gagal + alasan);
+  satu baris gagal tidak membatalkan baris lain; divisi baru dibuat
+  otomatis; atasan dipetakan dari kolom `atasan_email`.
+- **Rekap PPh tahunan.** Halaman `/rekap-pajak` + ekspor CSV:
+  per karyawan per tahun dari baris payroll tersimpan (bruto,
+  pengurang = BPJS karyawan + biaya jabatan terhitung, PPh terutang,
+  PPh dibayar, selisih). Bila tahun punya baris Desember resmi, PPh
+  terutang dihitung ulang rekonsiliasi Pasal 17 (sumber ditandai
+  "Rekonsiliasi Desember"); bila tidak, jumlah PPh bulanan (ditandai
+  "Jumlah Bulanan"). **Label resmi tampilan: "Rekap internal (format
+  menyerupai 1721-A1)" — bukan formulir DJP.**
+- **Self-service karyawan.** Akun berperan Karyawan hanya bisa
+  mengajukan cuti/lembur/klaim untuk karyawan yang tertaut ke
+  akunnya (untuk orang lain → **403**), dan daftar Cuti/Lembur/
+  Klaim/Kasbon & payroll terfilter miliknya. Halaman `/slip-saya`
+  (daftar slip sendiri + buka slip). `karyawan_id` kini terekspos
+  di respons login/`/auth/me`.
+- **Lokasi check-in (opsional).** Parameter kelompok Lainnya
+  `kantor.lat`, `kantor.long`, `kantor.radius_meter` (bawaan 0 =
+  **fitur mati**; radius ≤ 0 berarti nonaktif karena endpoint
+  parameter hanya menerima angka). Bila aktif, web meminta
+  geolocation dan mengirim koordinat; backend menyimpan snapshot
+  koordinat + jarak haversine + penanda DALAM_RADIUS/LUAR_RADIUS/
+  TANPA_LOKASI (migrasi 013). Izin ditolak/tidak ada koordinat →
+  check-in **tetap berhasil** sebagai TANPA_LOKASI; lokasi tidak
+  pernah menolak absensi. Penanda tampil di rekap absensi.
+
 ## Verifikasi (VM agent, oleh koordinator)
 
 - **Ronde pengembangan Indonesia — parameter, payroll resmi, lembur,
@@ -351,6 +443,15 @@ Penerapan penuh dokumen rancangan `RANCANGAN_KARSA_INDONESIA.md`
 
 ## Batas jujur
 
+- **Ronde 2026-12-09 (migrasi 013–017):** angka UMP/UMK 2026 adalah
+  data master yang dapat diubah Admin HR — ketepatan hukumnya
+  mengikuti SK Gubernur masing-masing provinsi (lihat sumber &
+  tanggal akses di seksi Pelengkapan SDM); rekap PPh tahunan adalah
+  rekap internal menyerupai 1721-A1, **bukan** formulir/e-Bupot DJP;
+  lokasi check-in bersifat penanda informatif (tidak pernah menolak
+  absensi) dan ketepatannya bergantung GPS perangkat; audit log
+  tidak memblokir aksi utama bila penulisannya gagal (keputusan
+  disengaja, terdokumentasi di PENJELASAN_KODE.md §16).
 - **Docker Compose belum dijalankan di VM agent** (tidak ada runtime
   kontainer terverifikasi di sini) — compose ditulis untuk laptop/VPS user,
   sekarang dengan api yang benar-benar membaca `DATABASE_URL` MySQL.

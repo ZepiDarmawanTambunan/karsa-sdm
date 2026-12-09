@@ -942,3 +942,108 @@ pengingat terlihat), 2 lembur contoh (1 Disetujui, 1 menunggu).
 - Keadaan akhir: `karsa_db` di-seed ulang murni oleh biner baru
   (001–012, payroll 0), uploads kosong, server dimatikan, commit
   lokal tanpa push.
+
+## 16. Pelengkapan SDM: komponen lengkap, gender, UMP/UMK, karier & SP, klaim & kasbon, audit, impor, rekap pajak, self-service, lokasi (migrasi 013–017)
+
+### A. Migrasi 013–017 (dua dialek, eksplisit)
+
+- **013**: `karyawan.jenis_kelamin/provinsi/kabupaten_kota` (nullable;
+  baris lama tetap sah) + kolom lokasi di `absensi`
+  (`lokasi_lat`, `lokasi_long`, `jarak_meter`, `penanda_lokasi`).
+- **014**: `upah_minimum` (provinsi, kabupaten_kota nullable, tahun,
+  nilai, aktif) + indeks wilayah+tahun; keunikan wilayah+tahun
+  ditegakkan di lapisan validasi (409 bila ganda).
+- **015**: `riwayat_karier` & `surat_peringatan` (status tersimpan
+  hanya DICABUT/DIARSIPKAN; "AKTIF" adalah status **tampilan**
+  terhitung dari `berlaku_sampai`).
+- **016**: `kategori_klaim`, `klaim` (snapshot nama kategori),
+  `kasbon`, `kasbon_pembayaran` dengan **UNIQUE (kasbon_id,
+  payroll_id)** sebagai pengaman idempotensi tingkat basis data.
+- **017**: `audit_log` (pengguna_id nullable + `pengguna_snapshot`
+  teks — mengikuti prinsip snapshot §10: nama penampil tetap terbaca
+  walau akun berubah/dinonaktifkan).
+
+### B. Penegakan khusus gender cuti
+
+Di `handlers/cuti.rs::create`, setelah jenis cuti master dimuat:
+bila `jenis.khusus_gender` terisi (L/P) dan berbeda dari
+`karyawan.jenis_kelamin` → 400 VALIDATION_ERROR. Karyawan lama tanpa
+gender tercatat tidak diblokir (kolom nullable); aturan Sakit
+>1 hari & saldo tidak berubah.
+
+### C. Resolusi upah minimum (`services/upah.rs`)
+
+Satu-satunya tempat logika peringatan: cari baris aktif tahun
+berjalan untuk (provinsi, kabupaten_kota) karyawan; bila tidak ada,
+fallback (provinsi, kabupaten_kota NULL). Peringatan hanya untuk
+karyawan berstatus selain Nonaktif dengan gaji_pokok < nilai.
+Endpoint `GET /upah-minimum/peringatan` dipakai daftar karyawan
+(lencana) dan dashboard (hitungan) — satu sumber kebenaran.
+
+### D. Klaim & kasbon di mesin payroll (`services/payroll.rs`)
+
+Mengikuti pola lembur (§15C): klaim & kasbon diubah menjadi
+`KomponenHitung` **sebelum** `hitung_payroll_bulanan` berjalan —
+klaim sebagai PENGHASILAN `kena_pajak=false` (satu entri per klaim,
+nama snapshot "Klaim {kategori}"), kasbon sebagai POTONGAN
+`kena_pajak=false` ("Potongan Kasbon"). Karena itu PPh/bersih
+konsisten tanpa mengubah mesin inti. Penandaan `masuk_payroll` +
+baris `kasbon_pembayaran` ditulis **setelah** `create_resmi`
+berhasil, di dalam iterasi karyawan yang sama. Idempotensi berlapis:
+(1) generate melewati karyawan yang sudah punya baris periode itu
+(pola lama), (2) klaim ter-flag tidak dipilih lagi, (3) UNIQUE
+(kasbon_id, payroll_id). Sisa kasbon **tidak pernah disimpan** —
+selalu nominal − Σ pembayaran, jadi tidak bisa menyimpang.
+
+### E. Audit log (`services/audit.rs`)
+
+`catat(...)` dipanggil handler setelah aksi utama berhasil.
+Kegagalan insert audit ditelan dengan `eprintln!` — **disengaja**:
+audit adalah catatan pendamping; menggagalkan aksi bisnis (mis.
+generate payroll 16 karyawan) karena tabel audit bermasalah akan
+lebih merugikan. Konsekuensinya: kelengkapan audit bersifat
+best-effort dan halaman /audit menyatakan itu. Yang dicatat: aksi,
+entitas, id, dan ringkasan teks yang memuat nilai lama→baru untuk
+perubahan parameter.
+
+### F. Impor CSV (`handlers/karyawan.rs::impor`)
+
+Parser CSV ditulis tangan (tanpa crate baru): mendukung field
+berkutip, pemisah `;`/`,` terdeteksi dari baris header, gaji
+diterima dengan pemisah ribuan titik. Setiap baris melewati
+`validasi_karyawan` yang sama dengan form + cek email duplikat;
+kegagalan dicatat per baris (nomor baris di berkas, header = 1)
+dan tidak membatalkan baris lain. Divisi baru lahir otomatis
+karena divisi memang data dinamis dari kolom karyawan.
+
+### G. Rekap PPh tahunan (`services/rekap.rs`)
+
+Agregasi murni dari baris payroll tersimpan — tidak ada tabel baru.
+PPh terutang: bila ada baris `bulan_terakhir` pada tahun itu,
+dihitung ulang dengan `hitung_pph_tahunan` yang sama dipakai
+rekonsiliasi Desember (bruto tahunan − biaya jabatan − iuran
+karyawan, PTKP dari snapshot baris Desember) dan ditandai
+`REKONSILIASI_DESEMBER`; bila tidak, Σ `pph21` bulanan ditandai
+`JUMLAH_BULANAN`. Penanda sumber selalu tampil di UI & CSV agar
+angka tidak pernah diklaim lebih resmi dari asalnya.
+
+### H. Self-service (kepemilikan di lapisan handler/service)
+
+`AuthUser.karyawan_id` (dari kolom users.karyawan_id yang sudah ada)
+menjadi jangkar: handler cuti/lembur/klaim menolak pembuatan untuk
+karyawan_id lain dengan 403 FORBIDDEN bila peran Karyawan; daftar
+terfilter paksa ke karyawan sendiri; `GET /payroll/saya` +
+penjagaan `GET /payroll/:id`. Manajer/Admin HR tidak berubah.
+Frontend hanya mengunci pilihan (kenyamanan) — penegakan tetap di
+server.
+
+### I. Lokasi check-in (`handlers/absensi.rs::checkin`)
+
+Parameter `kantor.lat/long/radius_meter` dibaca via `nilai_f64`;
+**radius ≤ 0 = fitur mati** (bawaan seed 0; endpoint parameter
+hanya menerima angka sehingga "kosong" tidak mungkin — 0 adalah
+penanda matinya). Bila aktif: tanpa koordinat → TANPA_LOKASI;
+dengan koordinat → jarak haversine ke titik kantor, penanda
+DALAM_RADIUS/LUAR_RADIUS. Koordinat & jarak disimpan sebagai
+snapshot di baris absensi. Tidak ada jalur kode yang menolak
+check-in karena lokasi.

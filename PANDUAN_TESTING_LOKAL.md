@@ -185,6 +185,72 @@ ada pendaftaran mandiri.
 - Aturan lama tetap berlaku: cuti sakit > 1 hari tidak bisa disetujui
   final sebelum lampiran Surat Dokter/Bukti Lainnya diunggah.
 
+### 7. Komponen gaji — edit definisi (ronde 2026-12-09)
+
+- Buka Karyawan → Edit karyawan yang punya komponen (mis. Bambang)
+  → panel Komponen Gaji: klik **Edit** pada definisi → ubah nilai
+  bawaan/kena pajak → Simpan. Generate payroll periode BARU:
+  hasilnya mengikuti definisi baru; slip periode lama tidak berubah.
+
+### 8. Gender & cuti khusus gender
+
+- Edit karyawan: kolom Jenis Kelamin (L/P) terisi untuk semua
+  karyawan contoh. Ajukan **Cuti Melahirkan** untuk karyawan L
+  (mis. Budi) → ditolak **400**. Untuk karyawan P (mis. Dewi) →
+  diterima seperti biasa.
+
+### 9. UMP/UMK & peringatan
+
+- Halaman Parameter (Admin HR) → seksi Upah Minimum: 17 baris 2026
+  terseed. Sumber angka: kompilasi Kemnaker/Kompas atas SK Gubernur
+  (DKI Kepgub 1142/2025; Jambi SK Gub 1153/2025; UMK Kota Jambi
+  SK Gub 1201/KEP.GUB/DISNAKERTRANS-3.3/2025), diakses 2026-12-09.
+- Daftar Karyawan: **Eko Purnomo** (Jakarta, Rp5,2 jt < UMP DKI
+  Rp5.729.876) ber-lencana "di bawah UMK"; dashboard menampilkan
+  hitungan "Di Bawah Upah Minimum" ≥ 1. Turunkan gaji seorang
+  karyawan Jambi di bawah Rp3.471.497 → lencana muncul juga.
+
+### 10. Riwayat karier & SP
+
+- Edit Budi → panel Riwayat Karier memuat contoh PROMOSI
+  (dari "Senior Developer"); tambah baris PERUBAHAN_GAJI.
+- Edit Dedi → panel Surat Peringatan memuat SP1 contoh berstatus
+  AKTIF; dashboard kartu "SP Aktif" ≥ 1. Cabut SP → hilang dari
+  daftar aktif (baris tidak terhapus fisik).
+
+### 11. Klaim & kasbon
+
+- Halaman **Klaim & Kasbon**: ada klaim contoh menunggu (Andi,
+  Kesehatan Rp450 rb) & klaim disetujui (Dewi, Transportasi
+  Rp250 rb, belum masuk payroll). Setujui klaim Andi dari UI.
+- Generate payroll bulan berjalan → slip Dewi memuat baris
+  "Klaim Transportasi" +Rp250.000 sebagai penghasilan non-pajak
+  (PPh tidak berubah); klaim ter-flag masuk payroll.
+- Tab Kasbon: kasbon Siti Rp1,2 jt cicilan Rp300 rb; setelah
+  generate, sisa berkurang tepat Rp300 rb; generate ulang periode
+  sama tidak memotong lagi.
+
+### 12. Audit, impor, rekap, slip saya, lokasi
+
+- **Audit** (Admin HR): lakukan ubah parameter → baris UBAH muncul
+  di /audit dengan ringkasan nilai lama→baru. Login sebagai Manajer
+  → menu Audit tidak ada.
+- **Impor**: Karyawan → Impor CSV → unduh template, isi 1 baris
+  valid + 1 baris email rusak → laporan menunjukkan 1 berhasil,
+  1 gagal dengan nomor baris & alasan; baris valid tersimpan.
+- **Rekap Pajak**: generate payroll 12 bulan untuk satu karyawan
+  TK/0 Rp8 jt (atau pakai data yang ada) → /rekap-pajak: total
+  bruto Rp96.806.400, PPh terutang = dibayar Rp1.754.300, selisih 0,
+  sumber "Rekonsiliasi Desember"; ekspor CSV terunduh.
+- **Slip Saya**: login karyawan@karsa.id → menu Slip Saya hanya
+  memuat slip Dewi; mengajukan cuti untuk karyawan lain lewat API
+  → 403.
+- **Lokasi**: Parameter → atur kantor.lat/long (mis. koordinat
+  kantor) & radius 200 (perubahan parameter butuh alasan) →
+  check-in dari browser ber-GPS: penanda DALAM/LUAR_RADIUS tampil
+  di rekap Absensi; tolak izin lokasi → check-in tetap berhasil
+  TANPA_LOKASI. Kembalikan radius ke 0 untuk mematikan fitur.
+
 ## Menjalankan test otomatis (opsional)
 
 ```bash
