@@ -19,7 +19,7 @@ use axum::{extract::{Path, State}, http::{header, StatusCode}, response::IntoRes
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-pub struct ListQuery { pub periode: Option<String> }
+pub struct ListQuery { pub periode: Option<String>, pub karyawan_id: Option<i32> }
 
 async fn resp(st: &AppState, p: crate::entities::payroll::Model) -> PayrollResponse {
     // PENTING (snapshot, migrasi 002/008): slip payroll dibaca dari
@@ -50,26 +50,52 @@ async fn resp(st: &AppState, p: crate::entities::payroll::Model) -> PayrollRespo
     }
 }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<PayrollResponse>>> {
+pub async fn list(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<PayrollResponse>>> {
     if let Some(p) = &q.periode { if !p.is_empty() { validasi::validasi_periode(p, "periode")?; } }
+    if let Some(k) = q.karyawan_id { validasi::validasi_id(k, "karyawan_id")?; }
+    // Self-service: peran Karyawan hanya melihat slip miliknya —
+    // filter karyawan_id dipaksa ke karyawan tertaut akunnya.
+    let filter_karyawan = if user.peran == "Karyawan" { user.karyawan_id } else { q.karyawan_id };
     let repo = PayrollRepository::new(st.db.clone());
     let mut out = Vec::new();
-    for p in repo.list(q.periode.as_deref()).await? { out.push(resp(&st, p).await); }
+    for p in repo.list(q.periode.as_deref()).await? {
+        if let Some(kid) = filter_karyawan { if p.karyawan_id != kid { continue; } }
+        out.push(resp(&st, p).await);
+    }
     Ok(Json(out))
 }
 
-pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>) -> AppResult<Json<PayrollResponse>> {
+/// Slip milik akun yang login (halaman "Slip Saya").
+pub async fn saya(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<PayrollResponse>>> {
+    let kid = user.karyawan_id
+        .ok_or_else(|| AppError::bad("akun Anda tidak tertaut ke data karyawan; slip tidak tersedia"))?;
+    let repo = PayrollRepository::new(st.db.clone());
+    let mut out = Vec::new();
+    for p in repo.list(None).await? {
+        if p.karyawan_id == kid { out.push(resp(&st, p).await); }
+    }
+    Ok(Json(out))
+}
+
+pub async fn get_one(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>) -> AppResult<Json<PayrollResponse>> {
     let id = validasi::parse_id(&raw, "id payroll")?;
     let p = PayrollRepository::new(st.db.clone()).find_by_id(id).await?
         .ok_or_else(|| AppError::not_found("payroll tidak ditemukan"))?;
+    // Self-service: slip orang lain tidak dapat dibuka peran Karyawan.
+    if user.peran == "Karyawan" && user.karyawan_id != Some(p.karyawan_id) {
+        return Err(AppError::Forbidden("slip gaji ini bukan milik Anda".into()));
+    }
     Ok(Json(resp(&st, p).await))
 }
 
 /// Generate payroll resmi untuk semua karyawan Aktif pada periode
 /// (lewati yang sudah ada — generate ulang tidak mengubah slip lama).
-pub async fn generate(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<GenerateInput>) -> AppResult<Json<Vec<PayrollResponse>>> {
+pub async fn generate(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<GenerateInput>) -> AppResult<Json<Vec<PayrollResponse>>> {
     validasi::validasi_generate_payroll(&body.periode)?;
     let rows = generate_payroll(&st.db, &body.periode, body.paksa_bulan_terakhir.unwrap_or(false)).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "GENERATE", "payroll", None,
+        format!("Generate payroll periode {}: {} baris baru dibuat", body.periode, rows.len())).await;
     let mut out = Vec::new();
     for p in rows { out.push(resp(&st, p).await); }
     Ok(Json(out))

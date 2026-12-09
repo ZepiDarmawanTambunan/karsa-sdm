@@ -15,6 +15,11 @@ pub mod komponen;
 pub mod lembur;
 pub mod kalender;
 pub mod kontrak;
+pub mod upah;
+pub mod karier;
+pub mod klaim;
+pub mod audit;
+pub mod rekap;
 
 use crate::repositories::KaryawanRepository;
 use crate::AppState;

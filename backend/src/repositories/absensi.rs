@@ -61,6 +61,18 @@ impl AbsensiRepository {
     pub async fn find_by_id(&self, id: i32) -> Result<Option<absensi::Model>, DbErr> {
         absensi::Entity::find_by_id(id).one(&self.db).await
     }
+    /// Isi snapshot lokasi check-in (migrasi 013) pada baris yang
+    /// baru dibuat: koordinat perangkat (bila ada), jarak terhitung
+    /// dari titik kantor, dan penandanya. Check-in tidak pernah
+    /// ditolak karena lokasi — ini murni catatan.
+    pub async fn set_lokasi(&self, id: i32, lat: Option<f64>, long: Option<f64>, jarak_meter: Option<f64>, penanda: Option<&str>) -> Result<Option<absensi::Model>, DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(None) };
+        let mut a: absensi::ActiveModel = m.into();
+        a.lokasi_lat = Set(lat); a.lokasi_long = Set(long);
+        a.jarak_meter = Set(jarak_meter);
+        a.penanda_lokasi = Set(penanda.map(|s| s.to_string()));
+        Ok(Some(a.update(&self.db).await?))
+    }
     /// Daftar baris absensi "Dinas" OTOMATIS milik satu perjalanan
     /// dinas: status "Dinas" + keterangan = penanda perjalanan itu +
     /// tanpa jam masuk (baris buatan sistem). Baris absensi lain —

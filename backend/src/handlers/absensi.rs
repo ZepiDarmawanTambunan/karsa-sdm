@@ -24,7 +24,19 @@ async fn resp(st: &AppState, r: crate::entities::absensi::Model) -> AbsensiRespo
         jam_keluar: r.jam_keluar, status: r.status, lembur_jam: r.lembur_jam,
         jadwal_nama: r.jadwal_nama_snapshot, jadwal_masuk: r.jadwal_masuk_snapshot,
         jadwal_keluar: r.jadwal_keluar_snapshot, keterangan: r.keterangan,
+        lokasi_lat: r.lokasi_lat, lokasi_long: r.lokasi_long,
+        jarak_meter: r.jarak_meter, penanda_lokasi: r.penanda_lokasi,
     }
+}
+
+/// Jarak dua titik koordinat (meter) — rumus haversine.
+fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let r = 6_371_000.0f64;
+    let dlat = (lat2 - lat1).to_radians();
+    let dlon = (lon2 - lon1).to_radians();
+    let a = (dlat / 2.0).sin().powi(2)
+        + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon / 2.0).sin().powi(2);
+    2.0 * r * a.sqrt().asin()
 }
 
 fn pola_dari(m: crate::entities::jam_kerja::Model) -> jadwal::Pola {
@@ -64,7 +76,7 @@ pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): Valid
     Ok(Json(out))
 }
 
-pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KaryawanIdInput>) -> AppResult<Json<AbsensiResponse>> {
+pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<crate::models::CheckinInput>) -> AppResult<Json<AbsensiResponse>> {
     crate::services::validasi::validasi_id(body.karyawan_id, "karyawan_id")?;
     let karyawan = KaryawanRepository::new(st.db.clone());
     let k = karyawan.find_by_id(body.karyawan_id).await?.ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
@@ -91,6 +103,32 @@ pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): 
         body.karyawan_id, &tanggal, Some(jam), None, status, 0.0, &k.nama, &k.divisi,
         Some((&berlaku.nama, &berlaku.jam_masuk, &berlaku.jam_keluar)), keterangan,
     ).await?;
+    // Lokasi check-in (migrasi 013, OPSIONAL & tidak memblokir):
+    // hanya diproses bila parameter kantor terisi. Tanpa koordinat
+    // dari perangkat -> TANPA_LOKASI; check-in tetap berhasil.
+    let lat_p = crate::services::parameter::nilai_teks(&st.db, "kantor.lat", &tanggal).await.ok().filter(|s| !s.trim().is_empty());
+    let long_p = crate::services::parameter::nilai_teks(&st.db, "kantor.long", &tanggal).await.ok().filter(|s| !s.trim().is_empty());
+    let radius_p = crate::services::parameter::nilai_teks(&st.db, "kantor.radius_meter", &tanggal).await.ok().filter(|s| !s.trim().is_empty());
+    // Radius <= 0 berarti fitur lokasi MATI (bawaan parameter).
+    let titik: Option<(f64, f64, f64)> = match (lat_p, long_p, radius_p) {
+        (Some(a), Some(o), Some(r)) => match (a.parse::<f64>(), o.parse::<f64>(), r.parse::<f64>()) {
+            (Ok(a), Ok(o), Ok(r)) if r > 0.0 => Some((a, o, r)),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some((klat, klong, radius)) = titik {
+        let (jarak, penanda) = match (body.lat, body.long) {
+            (Some(lat), Some(long)) => {
+                let j = haversine_m(klat, klong, lat, long);
+                (Some(j), if j <= radius { "DALAM_RADIUS" } else { "LUAR_RADIUS" })
+            }
+            _ => (None, "TANPA_LOKASI"),
+        };
+        if let Ok(Some(r2)) = repo.set_lokasi(r.id, body.lat, body.long, jarak, Some(penanda)).await {
+            return Ok(Json(resp(&st, r2).await));
+        }
+    }
     Ok(Json(resp(&st, r).await))
 }
 

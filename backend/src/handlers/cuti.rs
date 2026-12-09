@@ -40,19 +40,28 @@ async fn resp(st: &AppState, c: crate::entities::cuti::Model) -> CutiResponse {
     }
 }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<CutiResponse>>> {
+pub async fn list(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<CutiResponse>>> {
     if let Some(s) = &q.status { if !s.is_empty() { validasi::validasi_status_cuti(s)?; } }
     let repo = CutiRepository::new(st.db.clone());
     let mut out = Vec::new();
-    for c in repo.list(q.status.as_deref()).await? { out.push(resp(&st, c).await); }
+    for c in repo.list(q.status.as_deref()).await? {
+        // Self-service: peran Karyawan hanya melihat cutinya sendiri.
+        if user.peran == "Karyawan" && user.karyawan_id != Some(c.karyawan_id) { continue; }
+        out.push(resp(&st, c).await);
+    }
     Ok(Json(out))
 }
 
-pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<CutiInput>) -> AppResult<Json<CutiResponse>> {
+pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<CutiInput>) -> AppResult<Json<CutiResponse>> {
     // Validator Service dulu (termasuk konsistensi rentang tanggal),
     // baru cek relasi karyawan (tidak ditemukan -> 404 NOT_FOUND).
     validasi::validasi_cuti(&body)?;
     validasi::validasi_id(body.karyawan_id, "karyawan_id")?;
+    // Self-service: akun berperan Karyawan hanya boleh mengajukan
+    // cuti untuk karyawan yang tertaut ke akunnya sendiri.
+    if user.peran == "Karyawan" && user.karyawan_id != Some(body.karyawan_id) {
+        return Err(AppError::Forbidden("akun Karyawan hanya dapat mengajukan cuti untuk dirinya sendiri".into()));
+    }
     let k = KaryawanRepository::new(st.db.clone()).find_by_id(body.karyawan_id).await?
         .ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
     // Karyawan Nonaktif tidak dapat mengajukan cuti baru (riwayat cuti
@@ -84,6 +93,21 @@ pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): V
                 .or_else(|| semua.into_iter().find(|j| j.nama.to_lowercase().contains(&teks)))
         }
     };
+    // Tegakkan khusus_gender master jenis cuti (migrasi 013):
+    // jenis yang khusus satu gender (mis. Melahirkan khusus P,
+    // Ayah khusus L) hanya dapat diajukan karyawan bergender itu.
+    // Karyawan yang jenis kelaminnya belum diisi juga ditolak untuk
+    // jenis khusus — datanya harus dilengkapi dulu oleh HR.
+    if let Some(j) = &jenis_master {
+        if let Some(g) = &j.khusus_gender {
+            if k.jenis_kelamin.as_deref() != Some(g.as_str()) {
+                return Err(AppError::bad(format!(
+                    "jenis cuti {} khusus untuk karyawan bergender {}; lengkapi/cocokkan data jenis kelamin karyawan",
+                    j.nama, g
+                )));
+            }
+        }
+    }
     let (jenis_teks, jenis_id, jumlah_hari) = match &jenis_master {
         Some(j) => {
             let tanggal_libur: Vec<String> = kalender_repo.list_libur(None, true).await?
@@ -164,6 +188,9 @@ pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw)
         // Efek samping final: konsumsi saldo (idempotent).
         svc_kalender::konsumsi_saldo(&st.db, &c).await?;
     }
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "KEPUTUSAN", "cuti", Some(c.id),
+        format!("Cuti #{} ({}) {} -> {} oleh {}", c.id, c.jenis, existing.status, c.status, user.nama)).await;
     Ok(Json(resp(&st, c).await))
 }
 

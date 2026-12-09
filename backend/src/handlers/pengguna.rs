@@ -71,6 +71,9 @@ pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body):
     }
     cek_tautan(&st, body.karyawan_id, None).await?;
     let dibuat = repo.create(&body.nama, &body.email, &hash_password(&body.password), &body.peran, body.karyawan_id).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "BUAT", "pengguna", Some(dibuat.id),
+        format!("Membuat akun {} ({})", dibuat.nama, dibuat.peran)).await;
     Ok(Json(resp(&st, dibuat).await))
 }
 
@@ -94,6 +97,9 @@ pub async fn update(State(st): State<AppState>, user: AuthUser, Path(raw): Path<
     }
     let diubah = repo.update_profil(id, &body.nama, &body.email, &body.peran, body.karyawan_id).await?
         .ok_or_else(|| AppError::not_found("akun pengguna tidak ditemukan"))?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "UBAH", "pengguna", Some(diubah.id),
+        format!("Mengubah akun {} ({})", diubah.nama, diubah.peran)).await;
     Ok(Json(resp(&st, diubah).await))
 }
 
@@ -105,8 +111,11 @@ pub async fn reset_sandi(State(st): State<AppState>, user: AuthUser, Path(raw): 
     wajib_admin(&user)?;
     validasi::validasi_sandi(&body.sandi_baru, "sandi_baru")?;
     let repo = UserRepository::new(st.db.clone());
-    repo.update_password(id, &hash_password(&body.sandi_baru)).await?
+    let target = repo.update_password(id, &hash_password(&body.sandi_baru)).await?
         .ok_or_else(|| AppError::not_found("akun pengguna tidak ditemukan"))?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "RESET_SANDI", "pengguna", Some(target.id),
+        format!("Mereset kata sandi akun {}", target.nama)).await;
     Ok(Json(json!({ "ok": true, "pesan": "kata sandi akun berhasil direset" })))
 }
 
@@ -132,5 +141,8 @@ pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw)
     }
     let diubah = repo.update_aktif(id, body.aktif).await?
         .ok_or_else(|| AppError::not_found("akun pengguna tidak ditemukan"))?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "STATUS", "pengguna", Some(diubah.id),
+        format!("Mengubah status akun {} menjadi {}", diubah.nama, if body.aktif { "aktif" } else { "nonaktif" })).await;
     Ok(Json(resp(&st, diubah).await))
 }

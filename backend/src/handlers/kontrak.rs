@@ -63,7 +63,7 @@ pub async fn segera_berakhir(State(st): State<AppState>, _u: AuthUser) -> AppRes
     Ok(Json(out))
 }
 
-pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KontrakInput>) -> AppResult<Json<KontrakResponse>> {
+pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<KontrakInput>) -> AppResult<Json<KontrakResponse>> {
     validasi::validasi_kontrak(&body)?;
     let k = KaryawanRepository::new(st.db.clone()).find_by_id(body.karyawan_id).await?
         .ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
@@ -74,6 +74,9 @@ pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): V
         k.gaji_pokok, &k.jabatan, &k.divisi, &k.nama, None,
         body.catatan.as_deref(), &sekarang(),
     ).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "BUAT", "kontrak", Some(dibuat.id),
+        format!("Membuat kontrak {} {} untuk {}", dibuat.jenis, dibuat.nomor_kontrak, k.nama)).await;
     Ok(Json(resp(&st, dibuat).await))
 }
 
@@ -81,7 +84,7 @@ pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): V
 /// disimpan), Diperpanjang tidak lewat sini (memakai endpoint
 /// perpanjang agar baris baru tertaut dibuat), Dikonversi untuk
 /// PKWT -> PKWTT (membuat baris PKWTT baru tertaut juga).
-pub async fn update_status(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<StatusInput>) -> AppResult<Json<KontrakResponse>> {
+pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<StatusInput>) -> AppResult<Json<KontrakResponse>> {
     let id = validasi::parse_id(&raw, "id kontrak")?;
     validasi::validasi_status_kontrak(&body.status)?;
     if body.status == "Berjalan" || body.status == "Diperpanjang" {
@@ -101,6 +104,10 @@ pub async fn update_status(State(st): State<AppState>, _u: AuthUser, Path(raw): 
         } else { None };
         let k = repo.update_status(id, "Berakhir", kompensasi, &sekarang()).await?
             .ok_or_else(|| AppError::not_found("kontrak tidak ditemukan"))?;
+        crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+            "STATUS", "kontrak", Some(k.id),
+            format!("Kontrak {} diakhiri (kompensasi: {})", k.nomor_kontrak,
+                kompensasi.map(|v| v.to_string()).unwrap_or_else(|| "-".to_string()))).await;
         return Ok(Json(resp(&st, k).await));
     }
     // Dikonversi: baris lama Dikonversi + baris PKWTT baru tertaut.
@@ -121,12 +128,15 @@ pub async fn update_status(State(st): State<AppState>, _u: AuthUser, Path(raw): 
         gaji, &jabatan, &divisi, &nama, Some(id),
         Some("Konversi dari kontrak PKWT"), &sekarang(),
     ).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "STATUS", "kontrak", Some(existing.id),
+        format!("Kontrak {} dikonversi menjadi PKWTT {}", existing.nomor_kontrak, baru.nomor_kontrak)).await;
     Ok(Json(resp(&st, baru).await))
 }
 
 /// Perpanjang kontrak: baris lama -> Diperpanjang; baris baru
 /// (jenis sama) tertaut lewat kontrak_sebelumnya_id.
-pub async fn perpanjang(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<KontrakPerpanjangInput>) -> AppResult<Json<KontrakResponse>> {
+pub async fn perpanjang(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<KontrakPerpanjangInput>) -> AppResult<Json<KontrakResponse>> {
     let id = validasi::parse_id(&raw, "id kontrak")?;
     let selesai_baru = validasi::validasi_tanggal(&body.tanggal_selesai_baru, "tanggal_selesai_baru")?;
     let repo = KontrakRepository::new(st.db.clone());
@@ -167,6 +177,9 @@ pub async fn perpanjang(State(st): State<AppState>, _u: AuthUser, Path(raw): Pat
         Some(&selesai_baru_str), None, gaji, &jabatan, &divisi, &nama,
         Some(id), body.catatan.as_deref(), &sekarang(),
     ).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "PERPANJANG", "kontrak", Some(existing.id),
+        format!("Kontrak {} diperpanjang menjadi {}", existing.nomor_kontrak, baru.nomor_kontrak)).await;
     Ok(Json(resp(&st, baru).await))
 }
 

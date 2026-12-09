@@ -55,6 +55,8 @@ impl KaryawanRepository {
             ikut_bpjs_tk: Set(i.ikut_bpjs_tk.unwrap_or(true)),
             nama_bank: Set(i.nama_bank.clone()), rekening_bank: Set(i.rekening_bank.clone()),
             atasan_id: Set(i.atasan_id),
+            jenis_kelamin: Set(i.jenis_kelamin.clone()),
+            provinsi: Set(i.provinsi.clone()), kabupaten_kota: Set(i.kabupaten_kota.clone()),
             ..Default::default()
         }.insert(&self.db).await
     }
@@ -74,6 +76,8 @@ impl KaryawanRepository {
         a.ikut_bpjs_tk = Set(i.ikut_bpjs_tk.unwrap_or(true));
         a.nama_bank = Set(i.nama_bank.clone()); a.rekening_bank = Set(i.rekening_bank.clone());
         a.atasan_id = Set(i.atasan_id);
+        a.jenis_kelamin = Set(i.jenis_kelamin.clone());
+        a.provinsi = Set(i.provinsi.clone()); a.kabupaten_kota = Set(i.kabupaten_kota.clone());
         Ok(Some(a.update(&self.db).await?))
     }
     /// Tetapkan atasan langsung (dipakai seed data contoh; jalur
@@ -82,6 +86,17 @@ impl KaryawanRepository {
         let Some(m) = self.find_by_id(id).await? else { return Ok(()) };
         let mut a: karyawan::ActiveModel = m.into();
         a.atasan_id = Set(atasan_id);
+        a.update(&self.db).await?;
+        Ok(())
+    }
+    /// Tetapkan jenis kelamin + wilayah (dipakai seed data contoh
+    /// migrasi 013; jalur normal lewat form karyawan).
+    pub async fn set_gender_wilayah(&self, id: i32, jenis_kelamin: Option<&str>, provinsi: Option<&str>, kabupaten_kota: Option<&str>) -> Result<(), DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(()) };
+        let mut a: karyawan::ActiveModel = m.into();
+        a.jenis_kelamin = Set(jenis_kelamin.map(|s| s.to_string()));
+        a.provinsi = Set(provinsi.map(|s| s.to_string()));
+        a.kabupaten_kota = Set(kabupaten_kota.map(|s| s.to_string()));
         a.update(&self.db).await?;
         Ok(())
     }

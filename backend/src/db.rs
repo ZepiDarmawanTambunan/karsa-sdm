@@ -50,6 +50,11 @@ pub const MIGRATIONS_MYSQL: &[(&str, &str)] = &[
     ("010_kalender_cuti", include_str!("../migrations/mysql/010_kalender_cuti.sql")),
     ("011_kontrak", include_str!("../migrations/mysql/011_kontrak.sql")),
     ("012_persetujuan", include_str!("../migrations/mysql/012_persetujuan.sql")),
+    ("013_gender_wilayah_lokasi", include_str!("../migrations/mysql/013_gender_wilayah_lokasi.sql")),
+    ("014_upah_minimum", include_str!("../migrations/mysql/014_upah_minimum.sql")),
+    ("015_karier_sp", include_str!("../migrations/mysql/015_karier_sp.sql")),
+    ("016_klaim_kasbon", include_str!("../migrations/mysql/016_klaim_kasbon.sql")),
+    ("017_audit_log", include_str!("../migrations/mysql/017_audit_log.sql")),
 ];
 pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[
     ("001_init", include_str!("../migrations/sqlite/001_init.sql")),
@@ -64,6 +69,11 @@ pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[
     ("010_kalender_cuti", include_str!("../migrations/sqlite/010_kalender_cuti.sql")),
     ("011_kontrak", include_str!("../migrations/sqlite/011_kontrak.sql")),
     ("012_persetujuan", include_str!("../migrations/sqlite/012_persetujuan.sql")),
+    ("013_gender_wilayah_lokasi", include_str!("../migrations/sqlite/013_gender_wilayah_lokasi.sql")),
+    ("014_upah_minimum", include_str!("../migrations/sqlite/014_upah_minimum.sql")),
+    ("015_karier_sp", include_str!("../migrations/sqlite/015_karier_sp.sql")),
+    ("016_klaim_kasbon", include_str!("../migrations/sqlite/016_klaim_kasbon.sql")),
+    ("017_audit_log", include_str!("../migrations/sqlite/017_audit_log.sql")),
 ];
 
 fn migrations_for(d: Dialect) -> &'static [(&'static str, &'static str)] {

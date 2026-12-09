@@ -26,6 +26,13 @@ pub struct Model {
     pub rekening_bank: Option<String>,
     // Atasan langsung (migrasi 012) untuk persetujuan berjenjang.
     pub atasan_id: Option<i32>,
+    // Jenis kelamin 'L'/'P' (migrasi 013): menegakkan khusus_gender
+    // master jenis cuti. NULL = belum diisi.
+    pub jenis_kelamin: Option<String>,
+    // Wilayah kerja (migrasi 013) untuk pencocokan upah minimum:
+    // provinsi + kabupaten/kota opsional (UMK didahulukan).
+    pub provinsi: Option<String>,
+    pub kabupaten_kota: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

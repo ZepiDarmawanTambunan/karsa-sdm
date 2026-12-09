@@ -33,12 +33,15 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
     let hadir_hari_ini = dash.absensi.count_on(&today_s, &["Hadir", "Terlambat"]).await? as i64;
     let sedang_cuti = dash.karyawan.count_by_status("Cuti").await? as i64;
     let lowongan_aktif = dash.lowongan.count_by_status("Aktif").await? as i64;
-    // Antrean persetujuan mencakup TIGA modul berjenjang (cuti,
-    // perjalanan, lembur) pada tingkat mana pun.
+    // Antrean persetujuan mencakup EMPAT modul berjenjang (cuti,
+    // perjalanan, lembur, klaim) pada tingkat mana pun.
     let menunggu = cuti_repo.list_menunggu().await?;
+    let klaim_repo = crate::repositories::KlaimRepository::new(db.clone());
+    let klaim_menunggu_jumlah = klaim_repo.count_menunggu().await? as i64;
     let pengajuan_menunggu_jumlah = menunggu.len() as i64
         + crate::repositories::PerjalananRepository::new(db.clone()).count_menunggu().await? as i64
-        + crate::repositories::LemburRepository::new(db.clone()).count_menunggu().await? as i64;
+        + crate::repositories::LemburRepository::new(db.clone()).count_menunggu().await? as i64
+        + klaim_menunggu_jumlah;
 
     // Grafik 7 hari terakhir (termasuk hari ini), urut menaik.
     let dari = today - Duration::days(6);
@@ -97,9 +100,27 @@ pub async fn get_dashboard(db: DatabaseConnection) -> AppResult<DashboardRespons
         kontrak_segera_berakhir.push(crate::services::kontrak::respons(&k, nama, divisi, jabatan, &today_s, pembagi));
     }
 
+    // Widget SP aktif (migrasi 015): SP berstatus AKTIF yang masa
+    // berlakunya belum lewat hari ini.
+    let karier_repo = crate::repositories::KarierRepository::new(db.clone());
+    let mut sp_aktif = Vec::new();
+    for sp in karier_repo.list_sp_berlaku(&today_s).await? {
+        let nama = karyawan_repo.find_by_id(sp.karyawan_id).await?.map(|k| k.nama).unwrap_or_default();
+        sp_aktif.push(crate::services::karier::sp_response(&sp, &nama, &today_s));
+    }
+
+    // Peringatan upah minimum (migrasi 014): karyawan Aktif dengan
+    // gaji pokok di bawah UMP/UMK wilayah & tahun berjalan.
+    let tahun_ini = today.year();
+    let upah_repo = crate::repositories::UpahMinimumRepository::new(db.clone());
+    let baris_upah = upah_repo.list(Some(tahun_ini), true).await?;
+    let karyawan_di_bawah_umk = crate::services::upah::peringatan_dari(
+        &karyawan_repo.list(None, None, None).await?, &baris_upah, tahun_ini,
+    );
+
     Ok(DashboardResponse {
         total_karyawan, hadir_hari_ini, sedang_cuti, lowongan_aktif, pengajuan_menunggu_jumlah,
         grafik_kehadiran: grafik, onboarding, persetujuan_menunggu, jadwal_wawancara,
-        kontrak_segera_berakhir,
+        kontrak_segera_berakhir, sp_aktif, karyawan_di_bawah_umk, klaim_menunggu_jumlah,
     })
 }

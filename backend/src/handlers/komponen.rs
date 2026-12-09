@@ -33,7 +33,11 @@ pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body):
     if repo.find_by_nama(&body.nama).await?.is_some() {
         return Err(AppError::conflict("komponen gaji dengan nama itu sudah ada; gunakan nama lain atau aktifkan kembali yang lama"));
     }
-    Ok(Json(repo.create(&body, &sekarang()).await?))
+    let dibuat = repo.create(&body, &sekarang()).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "BUAT", "komponen_gaji", Some(dibuat.id),
+        format!("Membuat komponen gaji {} ({}/{})", dibuat.nama, dibuat.jenis, dibuat.basis)).await;
+    Ok(Json(dibuat))
 }
 
 pub async fn update(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<KomponenGajiInput>) -> AppResult<Json<KomponenGajiResponse>> {
@@ -46,14 +50,23 @@ pub async fn update(State(st): State<AppState>, user: AuthUser, Path(raw): Path<
             return Err(AppError::conflict("komponen gaji dengan nama itu sudah ada; gunakan nama lain"));
         }
     }
-    repo.update(id, &body).await?.map(Json).ok_or_else(|| AppError::not_found("komponen gaji tidak ditemukan"))
+    let diubah = repo.update(id, &body).await?.ok_or_else(|| AppError::not_found("komponen gaji tidak ditemukan"))?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "UBAH", "komponen_gaji", Some(diubah.id),
+        format!("Mengubah definisi komponen gaji {} ({}/{}, kena pajak {}, dasar BPJS {}, aktif {})",
+            diubah.nama, diubah.jenis, diubah.basis, diubah.kena_pajak, diubah.masuk_dasar_bpjs, diubah.aktif)).await;
+    Ok(Json(diubah))
 }
 
 pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<AktifInput>) -> AppResult<Json<KomponenGajiResponse>> {
     hanya_hr_manajer(&user)?;
     let id = validasi::parse_id(&raw, "id komponen")?;
     let repo = KomponenRepository::new(st.db.clone());
-    repo.set_aktif(id, body.aktif).await?.map(Json).ok_or_else(|| AppError::not_found("komponen gaji tidak ditemukan"))
+    let diubah = repo.set_aktif(id, body.aktif).await?.ok_or_else(|| AppError::not_found("komponen gaji tidak ditemukan"))?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "STATUS", "komponen_gaji", Some(diubah.id),
+        format!("Mengubah status komponen gaji {} menjadi {}", diubah.nama, if body.aktif { "aktif" } else { "nonaktif" })).await;
+    Ok(Json(diubah))
 }
 
 /// DELETE komponen secara eksplisit 405: komponen yang berelasi

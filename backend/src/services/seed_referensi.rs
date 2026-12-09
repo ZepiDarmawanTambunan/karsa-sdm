@@ -76,6 +76,12 @@ const PARAM_BAWAAN: &[DefParam] = &[
     DefParam { kunci: "sakit.persen_bulan_9_12", nilai: "50", satuan: "PERSEN", kelompok: "Lainnya", label: "Upah sakit — bulan ke 9-12 (% upah)", jenis: "REGULASI", regulasi: Some("50"), sumber: Some("UU 13/2003 Pasal 93 ayat (3)"), min: Some(0.0), maks: Some(100.0) },
     DefParam { kunci: "sakit.persen_bulan_13_plus", nilai: "25", satuan: "PERSEN", kelompok: "Lainnya", label: "Upah sakit — bulan ke 13+ sebelum PHK (% upah)", jenis: "REGULASI", regulasi: Some("25"), sumber: Some("UU 13/2003 Pasal 93 ayat (3)"), min: Some(0.0), maks: Some(100.0) },
     DefParam { kunci: "pkwt.kompensasi.pembagi", nilai: "12", satuan: "PEMBAGI", kelompok: "Lainnya", label: "Kompensasi PKWT — pembagi masa kerja (bulan per tahun)", jenis: "REGULASI", regulasi: Some("12"), sumber: Some("PP 35/2021 Pasal 15"), min: Some(1.0), maks: Some(100.0) },
+    // Lokasi check-in (migrasi 013): titik kantor + radius. Nilai 0
+    // pada radius berarti fitur lokasi MATI (bawaan) — check-in
+    // berjalan seperti biasa tanpa penanda lokasi.
+    DefParam { kunci: "kantor.lat", nilai: "0", satuan: "KOORDINAT", kelompok: "Lainnya", label: "Lokasi kantor — garis lintang (latitude)", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan"), min: Some(-90.0), maks: Some(90.0) },
+    DefParam { kunci: "kantor.long", nilai: "0", satuan: "KOORDINAT", kelompok: "Lainnya", label: "Lokasi kantor — garis bujur (longitude)", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan"), min: Some(-180.0), maks: Some(180.0) },
+    DefParam { kunci: "kantor.radius_meter", nilai: "0", satuan: "METER", kelompok: "Lainnya", label: "Lokasi kantor — radius check-in (meter); 0 = fitur lokasi mati", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan"), min: Some(0.0), maks: Some(100000.0) },
 ];
 
 /// Tabel TER: per kategori, daftar (batas_atas inklusif, tarif %);
@@ -143,6 +149,151 @@ pub async fn seed_semua(db: DatabaseConnection) -> Result<(), sea_orm::DbErr> {
     petakan_cuti_lama(&db).await?;
     seed_contoh(&db).await?;
     sesuaikan_status_berjenjang(&db).await?;
+    seed_pelengkap(&db).await?;
+    Ok(())
+}
+
+/// Seed pelengkap ronde 2026-12-09 (migrasi 013-017), idempotent:
+/// - jenis kelamin & wilayah karyawan contoh (hanya bila kosong —
+///   perubahan Admin HR tidak ditimpa);
+/// - master upah minimum 2026 untuk provinsi karyawan contoh +
+///   provinsi besar lain (angka terverifikasi web 9 Des 2026,
+///   sumber dicatat di README);
+/// - kategori klaim bawaan;
+/// - contoh: 2 riwayat karier, 1 SP aktif, 1 klaim disetujui belum
+///   masuk payroll + 1 klaim menunggu, 1 kasbon aktif.
+/// Baris audit TIDAK dipalsukan: audit_log terisi dari aksi nyata
+/// pengguna lewat API setelah aplikasi berjalan.
+async fn seed_pelengkap(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
+    let krepo = KaryawanRepository::new(db.clone());
+    let semua = krepo.list(None, None, None).await?;
+    let cari = |email: &str| semua.iter().find(|k| k.email == email).cloned();
+
+    // --- Jenis kelamin & wilayah karyawan contoh ---
+    // (email, gender, provinsi, kabupaten_kota)
+    let peta: [(&str, &str, &str, Option<&str>); 16] = [
+        ("rani.kusuma@karsa.id", "P", "Jambi", None),
+        ("budi.santoso@karsa.id", "L", "Jambi", None),
+        ("dewi.lestari@karsa.id", "P", "DKI Jakarta", None),
+        ("andi.pratama@karsa.id", "L", "Jambi", None),
+        ("siti.rahmawati@karsa.id", "P", "Jambi", None),
+        ("joko.prasetyo@karsa.id", "L", "Jambi", Some("Kota Jambi")),
+        ("fitri.handayani@karsa.id", "P", "Jambi", None),
+        ("rizky.firmansyah@karsa.id", "L", "DKI Jakarta", None),
+        ("maya.putri@karsa.id", "P", "Jambi", None),
+        ("dedi.supriadi@karsa.id", "L", "Jambi", None),
+        ("nur.hidayah@karsa.id", "P", "Jambi", None),
+        // Eko (Rp5.200.000) sengaja ditempatkan di DKI Jakarta agar
+        // berada DI BAWAH UMP DKI 2026 (Rp5.729.876): peringatan
+        // upah minimum langsung terlihat saat testing.
+        ("eko.purnomo@karsa.id", "L", "DKI Jakarta", None),
+        ("ratna.sari@karsa.id", "P", "DKI Jakarta", None),
+        ("bambang.sutrisno@karsa.id", "L", "Jambi", None),
+        ("lisa.anggraini@karsa.id", "P", "DKI Jakarta", None),
+        ("agus.salim@karsa.id", "L", "Jambi", None),
+    ];
+    for (email, gender, provinsi, kab) in peta {
+        if let Some(k) = cari(email) {
+            if k.jenis_kelamin.is_none() {
+                krepo.set_gender_wilayah(k.id, Some(gender), Some(provinsi), kab).await?;
+            }
+        }
+    }
+
+    // --- Master upah minimum 2026 (terverifikasi; lihat README) ---
+    let upah_repo = UpahMinimumRepository::new(db.clone());
+    let ump2026: [(&str, Option<&str>, i64); 17] = [
+        ("Jambi", None, 3_471_497),
+        ("Jambi", Some("Kota Jambi"), 3_868_963),
+        ("DKI Jakarta", None, 5_729_876),
+        ("Jawa Barat", None, 2_317_601),
+        ("Jawa Tengah", None, 2_327_386),
+        ("DI Yogyakarta", None, 2_417_495),
+        ("Jawa Timur", None, 2_446_880),
+        ("Banten", None, 3_100_881),
+        ("Bali", None, 3_207_459),
+        ("Sumatera Utara", None, 3_228_949),
+        ("Sumatera Selatan", None, 3_942_963),
+        ("Riau", None, 3_780_495),
+        ("Kepulauan Riau", None, 3_879_520),
+        ("Kalimantan Timur", None, 3_762_431),
+        ("Sulawesi Selatan", None, 3_921_088),
+        ("Sulawesi Utara", None, 4_002_630),
+        ("Lampung", None, 3_047_734),
+    ];
+    for (provinsi, kab, nilai) in ump2026 {
+        if upah_repo.find_wilayah(provinsi, kab, 2026).await?.is_none() {
+            upah_repo.create(provinsi, kab, 2026, nilai, &sekarang()).await?;
+        }
+    }
+
+    // --- Kategori klaim bawaan ---
+    let klaim_repo = KlaimRepository::new(db.clone());
+    for nama in ["Transportasi", "Kesehatan", "Peralatan Kerja", "Komunikasi", "Lainnya"] {
+        if klaim_repo.find_kategori_nama(nama).await?.is_none() {
+            klaim_repo.create_kategori(nama, &sekarang()).await?;
+        }
+    }
+
+    let today = Local::now().date_naive();
+    let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+    let karier_repo = KarierRepository::new(db.clone());
+
+    // --- Contoh riwayat karier (2 baris) & SP aktif (1 baris) ---
+    if let Some(budi) = cari("budi.santoso@karsa.id") {
+        if karier_repo.list_karier(budi.id).await?.is_empty() {
+            karier_repo.create_karier(budi.id, &fmt(today - Duration::days(200)), "PROMOSI",
+                Some("Senior Developer"), Some(budi.jabatan.as_str()),
+                Some("Promosi contoh untuk testing panel riwayat karier"), &sekarang()).await?;
+        }
+    }
+    if let Some(joko) = cari("joko.prasetyo@karsa.id") {
+        if karier_repo.list_karier(joko.id).await?.is_empty() {
+            karier_repo.create_karier(joko.id, &fmt(today - Duration::days(90)), "PERUBAHAN_GAJI",
+                Some("Rp4.500.000"), Some("Rp4.800.000"),
+                Some("Penyesuaian gaji contoh untuk testing"), &sekarang()).await?;
+        }
+    }
+    if let Some(dedi) = cari("dedi.supriadi@karsa.id") {
+        if karier_repo.list_sp(dedi.id).await?.is_empty() {
+            karier_repo.create_sp(dedi.id, "SP1", &fmt(today - Duration::days(20)),
+                "Terlambat berulang kali dalam sebulan (contoh untuk testing)",
+                &fmt(today + Duration::days(160)), &sekarang()).await?;
+        }
+    }
+
+    // --- Contoh klaim: 1 Disetujui (belum masuk payroll, tanggal
+    // bulan berjalan agar masuk generate periode ini) + 1 menunggu.
+    if let Some(dewi) = cari("dewi.lestari@karsa.id") {
+        let ada = klaim_repo.list_klaim(Some(dewi.id), None).await?;
+        if !ada.iter().any(|k| k.keterangan.as_deref() == Some("CONTOH_KLAIM_DISETUJUI")) {
+            if let Some(kat) = klaim_repo.find_kategori_nama("Transportasi").await? {
+                let dibuat = klaim_repo.create_klaim(dewi.id, Some(kat.id), &kat.nama,
+                    &fmt(today), 250_000, Some("CONTOH_KLAIM_DISETUJUI"),
+                    "MENUNGGU_HR", &dewi.nama, &dewi.divisi, &sekarang()).await?;
+                klaim_repo.update_status_klaim(dibuat.id, "Disetujui", &sekarang()).await?;
+            }
+        }
+    }
+    if let Some(andi) = cari("andi.pratama@karsa.id") {
+        let ada = klaim_repo.list_klaim(Some(andi.id), None).await?;
+        if !ada.iter().any(|k| k.keterangan.as_deref() == Some("CONTOH_KLAIM_MENUNGGU")) {
+            if let Some(kat) = klaim_repo.find_kategori_nama("Kesehatan").await? {
+                klaim_repo.create_klaim(andi.id, Some(kat.id), &kat.nama,
+                    &fmt(today), 450_000, Some("CONTOH_KLAIM_MENUNGGU"),
+                    persetujuan::status_awal(andi.atasan_id), &andi.nama, &andi.divisi, &sekarang()).await?;
+            }
+        }
+    }
+
+    // --- Contoh kasbon aktif dengan cicilan (Siti) ---
+    if let Some(siti) = cari("siti.rahmawati@karsa.id") {
+        let ada = klaim_repo.list_kasbon(Some(siti.id), None).await?;
+        if !ada.iter().any(|k| k.keterangan.as_deref() == Some("CONTOH_KASBON")) {
+            klaim_repo.create_kasbon(siti.id, &fmt(today - Duration::days(10)), 1_200_000, 300_000,
+                Some("CONTOH_KASBON"), &siti.nama, &siti.divisi, &sekarang()).await?;
+        }
+    }
     Ok(())
 }
 
@@ -470,6 +621,7 @@ async fn seed_komponen_contoh(db: &DatabaseConnection, bambang: Option<&crate::e
                 nama: "Tunjangan Jabatan".into(), jenis: "PENGHASILAN".into(), basis: "PERSEN_POKOK".into(),
                 nilai_persen: Some(10.0), nilai_nominal: None,
                 kena_pajak: Some(true), masuk_dasar_bpjs: Some(true), tetap: Some(true),
+                aktif: None,
             };
             repo.create(&input, &sekarang()).await?
         }

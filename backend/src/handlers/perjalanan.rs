@@ -142,6 +142,9 @@ pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw)
     if target == persetujuan::DISETUJUI {
         svc::sinkronkan_absensi_dinas(&st.db, &p).await?;
     }
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "KEPUTUSAN", "perjalanan", Some(p.id),
+        format!("Perjalanan dinas #{} {} -> {} oleh {}", p.id, sebelum.status, p.status, user.nama)).await;
     Ok(Json(resp_lengkap(&st, p).await))
 }
 

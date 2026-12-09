@@ -138,6 +138,50 @@ pub fn build_app(state: AppState) -> Router {
         .route("/dokumen/:id/unduh", get(handlers::dokumen::unduh))
         .route("/dokumen/:id", axum::routing::delete(handlers::dokumen::arsip))
         .route("/dokumen/:id/pulihkan", put(handlers::dokumen::pulihkan))
+        // Upah minimum UMP/UMK (migrasi 014): master Admin HR,
+        // dinonaktifkan bukan dihapus (DELETE -> 405).
+        .route("/upah-minimum", get(handlers::upah::list).post(handlers::upah::create))
+        .route("/upah-minimum/provinsi", get(handlers::upah::provinsi))
+        .route("/upah-minimum/peringatan", get(handlers::upah::peringatan))
+        .route("/upah-minimum/:id", put(handlers::upah::update)
+            .delete(handlers::upah::hapus_tidak_didukung))
+        .route("/upah-minimum/:id/status", put(handlers::upah::update_status))
+        // Impor karyawan CSV (Admin HR) + template unduhan — rute
+        // statis SEBELUM /karyawan/:id tidak bentrok karena segmen
+        // berbeda; /karyawan/impor tetap didaftarkan eksplisit.
+        .route("/karyawan/impor/template", get(handlers::karyawan::template_impor))
+        .route("/karyawan/impor", post(handlers::karyawan::impor).layer(DefaultBodyLimit::disable()))
+        // Riwayat karier & surat peringatan (migrasi 015) — panel
+        // karyawan; DELETE -> 405 (SP dicabut/diarsipkan).
+        .route("/karyawan/:id/karier", get(handlers::karier::list_karier).post(handlers::karier::create_karier))
+        .route("/karyawan/:id/karier/:spid", put(handlers::karier::update_karier)
+            .delete(handlers::karier::hapus_tidak_didukung))
+        .route("/karyawan/:id/sp", get(handlers::karier::list_sp).post(handlers::karier::create_sp))
+        .route("/karyawan/:id/sp/:spid", put(handlers::karier::update_sp)
+            .delete(handlers::karier::hapus_tidak_didukung))
+        .route("/karyawan/:id/sp/:spid/status", put(handlers::karier::update_status_sp))
+        .route("/surat-peringatan/berlaku", get(handlers::karier::list_sp_berlaku))
+        // Klaim & kasbon (migrasi 016): klaim berjenjang generik;
+        // DELETE -> 405 (dibatalkan lewat status).
+        .route("/kategori-klaim", get(handlers::klaim::list_kategori).post(handlers::klaim::create_kategori))
+        .route("/kategori-klaim/:id/status", put(handlers::klaim::status_kategori))
+        .route("/klaim", get(handlers::klaim::list_klaim).post(handlers::klaim::create_klaim))
+        .route("/klaim/:id", axum::routing::delete(handlers::klaim::hapus_tidak_didukung))
+        .route("/klaim/:id/status", put(handlers::klaim::update_status_klaim))
+        .route("/klaim/:id/dokumen", get(handlers::dokumen::list_klaim)
+            .post(handlers::dokumen::upload_klaim).layer(DefaultBodyLimit::disable()))
+        .route("/kasbon", get(handlers::klaim::list_kasbon).post(handlers::klaim::create_kasbon))
+        .route("/kasbon/:id", put(handlers::klaim::update_kasbon)
+            .delete(handlers::klaim::hapus_tidak_didukung))
+        .route("/kasbon/:id/batalkan", post(handlers::klaim::batalkan_kasbon))
+        // Slip gaji milik akun login (self-service).
+        .route("/payroll/saya", get(handlers::payroll::saya))
+        // Rekap PPh tahunan gaya 1721-A1 (rekap internal).
+        .route("/rekap-pajak", get(handlers::rekap::list))
+        .route("/rekap-pajak/ekspor", get(handlers::rekap::export_csv))
+        // Audit log (migrasi 017) — khusus Admin HR.
+        .route("/audit", get(handlers::audit::list))
+        .route("/audit/entitas", get(handlers::audit::entitas))
         .route("/health", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }));
 
     Router::new().nest("/api", api).layer(cors).with_state(state)

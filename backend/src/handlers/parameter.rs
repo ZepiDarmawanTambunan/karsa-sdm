@@ -99,11 +99,15 @@ pub async fn update(State(st): State<AppState>, user: AuthUser, Path(kunci): Pat
     } else {
         format!("{}", nilai)
     };
+    let nilai_lama = definisi.nilai.clone();
     let baru = repo.insert_versi(
         &kunci, &nilai_teks, &definisi.satuan, &definisi.kelompok, &definisi.label,
         &definisi.jenis, definisi.nilai_regulasi.as_deref(), definisi.sumber_regulasi.as_deref(),
         definisi.min_sah, definisi.maks_sah, &berlaku, Some(body.alasan.trim()),
         Some(user.id), Some(&user.nama), &dibuat,
     ).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "UBAH", "parameter", None,
+        format!("Parameter {} diubah dari {} menjadi {} (berlaku {}, alasan: {})", kunci, nilai_lama, nilai_teks, berlaku, body.alasan.trim())).await;
     Ok(Json(resp(baru)))
 }

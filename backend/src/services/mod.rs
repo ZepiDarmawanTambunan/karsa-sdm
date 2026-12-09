@@ -10,3 +10,8 @@ pub mod lembur;
 pub mod kalender;
 pub mod kontrak;
 pub mod seed_referensi;
+pub mod audit;
+pub mod upah;
+pub mod karier;
+pub mod klaim;
+pub mod rekap;

@@ -39,6 +39,9 @@ impl KomponenRepository {
         if let Some(v) = i.kena_pajak { a.kena_pajak = Set(v); }
         if let Some(v) = i.masuk_dasar_bpjs { a.masuk_dasar_bpjs = Set(v); }
         if let Some(v) = i.tetap { a.tetap = Set(v); }
+        // Form edit lengkap (ronde pelengkapan): status aktif dapat
+        // diubah sekalian lewat PUT; kosong = tidak diubah.
+        if let Some(v) = i.aktif { a.aktif = Set(v); }
         Ok(Some(a.update(&self.db).await?))
     }
     pub async fn set_aktif(&self, id: i32, aktif: bool) -> Result<Option<komponen_gaji::Model>, DbErr> {

@@ -23,11 +23,11 @@ pub async fn login(State(st): State<AppState>, ValidJson(body): ValidJson<LoginR
         return Err(AppError::Unauthorized("akun dinonaktifkan; hubungi Admin HR untuk mengaktifkan kembali".into()));
     }
     let token = create_token(&st.jwt_secret, user.id, &user.nama, &user.email, &user.peran);
-    Ok(Json(LoginResponse { token, user: UserPublic { id: user.id, nama: user.nama, email: user.email, peran: user.peran } }))
+    Ok(Json(LoginResponse { token, user: UserPublic { id: user.id, nama: user.nama, email: user.email, peran: user.peran, karyawan_id: user.karyawan_id } }))
 }
 
 pub async fn me(user: AuthUser) -> Json<UserPublic> {
-    Json(UserPublic { id: user.id, nama: user.nama, email: user.email, peran: user.peran })
+    Json(UserPublic { id: user.id, nama: user.nama, email: user.email, peran: user.peran, karyawan_id: user.karyawan_id })
 }
 
 /// Ganti kata sandi SENDIRI oleh user yang sedang login

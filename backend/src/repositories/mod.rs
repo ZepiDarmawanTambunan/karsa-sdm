@@ -19,6 +19,10 @@ pub mod komponen;
 pub mod lembur;
 pub mod kalender;
 pub mod kontrak;
+pub mod upah;
+pub mod karier;
+pub mod klaim;
+pub mod audit;
 
 pub use absensi::AbsensiRepository;
 pub use cuti::CutiRepository;
@@ -38,3 +42,7 @@ pub use komponen::KomponenRepository;
 pub use lembur::LemburRepository;
 pub use kalender::KalenderRepository;
 pub use kontrak::KontrakRepository;
+pub use upah::UpahMinimumRepository;
+pub use karier::KarierRepository;
+pub use klaim::KlaimRepository;
+pub use audit::AuditRepository;

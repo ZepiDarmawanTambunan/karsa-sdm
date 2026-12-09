@@ -34,7 +34,7 @@ async fn cek_atasan(st: &AppState, atasan_id: Option<i32>, diri_sendiri: Option<
     Ok(())
 }
 
-pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
+pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
     // Validator lapisan Service berjalan SEBELUM Repository disentuh.
     validasi::validasi_karyawan(&body)?;
     let repo = KaryawanRepository::new(st.db.clone());
@@ -43,9 +43,13 @@ pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): V
         return Err(validasi::error_email_duplikat());
     }
     cek_atasan(&st, body.atasan_id, None).await?;
-    Ok(Json(repo.create(&body).await?))
+    let dibuat = repo.create(&body).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "BUAT", "karyawan", Some(dibuat.id),
+        format!("Membuat karyawan {} ({})", dibuat.nama, dibuat.divisi)).await;
+    Ok(Json(dibuat))
 }
-pub async fn update(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
+pub async fn update(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
     let id = validasi::parse_id(&raw, "id karyawan")?;
     validasi::validasi_karyawan(&body)?;
     let repo = KaryawanRepository::new(st.db.clone());
@@ -53,7 +57,11 @@ pub async fn update(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<St
         if lain.id != id { return Err(validasi::error_email_duplikat()); }
     }
     cek_atasan(&st, body.atasan_id, Some(id)).await?;
-    repo.update(id, &body).await?.map(Json).ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))
+    let diubah = repo.update(id, &body).await?.ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "UBAH", "karyawan", Some(diubah.id),
+        format!("Mengubah data karyawan {}", diubah.nama)).await;
+    Ok(Json(diubah))
 }
 /// Daftar divisi DINAMIS dari database (distinct kolom divisi karyawan).
 /// Dipakai filter & form di frontend agar tidak ada daftar divisi hardcode.
@@ -82,5 +90,151 @@ pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw)
     }
     validasi::validasi_status_karyawan(&body.status)?;
     let repo = KaryawanRepository::new(st.db.clone());
-    repo.update_status(id, &body.status).await?.map(Json).ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))
+    let diubah = repo.update_status(id, &body.status).await?.ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "STATUS", "karyawan", Some(diubah.id),
+        format!("Mengubah status karyawan {} menjadi {}", diubah.nama, body.status)).await;
+    Ok(Json(diubah))
+}
+
+// ---------- Impor Karyawan CSV (Admin HR) ----------
+
+/// Template CSV impor: kolom sama dengan form karyawan inti.
+/// Unduh sebagai berkas teks (dipakai juga tautan di UI).
+pub async fn template_impor() -> impl axum::response::IntoResponse {
+    let isi = "nama;email;telepon;divisi;jabatan;tanggal_masuk;gaji_pokok;status_ptkp;jenis_kelamin;provinsi;kabupaten_kota;atasan_email\n\
+Contoh Nama;contoh@perusahaan.id;081234567890;Operasional;Staf;2026-01-05;6000000;TK/0;L;Jambi;Kota Jambi;atasan@perusahaan.id\n";
+    (axum::http::StatusCode::OK,
+     [(axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+      (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"template-impor-karyawan.csv\"")],
+     isi)
+}
+
+/// Parser CSV sederhana: pemisah ';' atau ',' (dari baris header),
+/// mendukung field berpetik ganda ("...") dengan "" sebagai escape.
+fn parse_csv(teks: &str, pemisah: char) -> Vec<Vec<String>> {
+    let mut baris: Vec<Vec<String>> = Vec::new();
+    let mut cur: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut dalam_petik = false;
+    let mut chars = teks.chars().peekable();
+    let mut ada_isi = false;
+    while let Some(c) = chars.next() {
+        if dalam_petik {
+            if c == '"' {
+                if chars.peek() == Some(&'"') { chars.next(); field.push('"'); }
+                else { dalam_petik = false; }
+            } else { field.push(c); }
+        } else if c == '"' && field.is_empty() {
+            dalam_petik = true; ada_isi = true;
+        } else if c == pemisah {
+            cur.push(std::mem::take(&mut field)); ada_isi = true;
+        } else if c == '\r' {
+            // abaikan
+        } else if c == '\n' {
+            cur.push(std::mem::take(&mut field));
+            baris.push(std::mem::take(&mut cur)); ada_isi = false;
+        } else { field.push(c); ada_isi = true; }
+    }
+    if ada_isi || !field.is_empty() || !cur.is_empty() {
+        cur.push(field);
+        baris.push(cur);
+    }
+    baris.into_iter().filter(|b| !(b.len() == 1 && b[0].trim().is_empty())).collect()
+}
+
+/// POST /karyawan/impor — unggah CSV (multipart, field "file").
+/// Setiap baris divalidasi dengan validator yang sama seperti
+/// form; baris gagal dicatat di laporan dan TIDAK membatalkan
+/// baris lain. Divisi baru otomatis berlaku (divisi adalah teks
+/// bebas dari data karyawan, sama seperti form).
+pub async fn impor(State(st): State<AppState>, user: AuthUser, mut multipart: axum::extract::Multipart) -> AppResult<Json<crate::models::ImporHasil>> {
+    if user.peran != "Admin HR" {
+        return Err(AppError::Forbidden("hanya Admin HR yang boleh mengimpor karyawan".into()));
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(field) = multipart.next_field().await.map_err(|e| AppError::bad(format!("multipart tidak valid: {e}")))? {
+        if field.name() == Some("file") {
+            let data = field.bytes().await.map_err(|e| AppError::bad(format!("berkas tidak terbaca: {e}")))?;
+            if data.len() > 2 * 1024 * 1024 {
+                return Err(AppError::PayloadTooLarge("ukuran berkas impor melebihi batas maksimal 2 MB".into()));
+            }
+            bytes = data.to_vec();
+        }
+    }
+    if bytes.is_empty() {
+        return Err(AppError::bad("berkas CSV wajib dilampirkan pada field 'file'"));
+    }
+    let teks = String::from_utf8(bytes).map_err(|_| AppError::bad("berkas harus teks CSV (UTF-8)"))?;
+    let teks = teks.trim_start_matches('\u{feff}');
+    let baris_pertama = teks.lines().next().unwrap_or("");
+    let pemisah = if baris_pertama.contains(';') { ';' } else { ',' };
+    let semua = parse_csv(teks, pemisah);
+    if semua.is_empty() {
+        return Err(AppError::bad("berkas CSV kosong"));
+    }
+    let header: Vec<String> = semua[0].iter().map(|h| h.trim().to_lowercase()).collect();
+    let idx = |nama: &str| header.iter().position(|h| h == nama);
+    let (Some(i_nama), Some(i_email), Some(i_divisi), Some(i_jabatan), Some(i_masuk), Some(i_gaji)) =
+        (idx("nama"), idx("email"), idx("divisi"), idx("jabatan"), idx("tanggal_masuk"), idx("gaji_pokok"))
+    else {
+        return Err(AppError::bad("header CSV tidak lengkap: wajib ada nama, email, divisi, jabatan, tanggal_masuk, gaji_pokok (unduh template untuk contoh)"));
+    };
+    let ambil = |baris: &[String], i: Option<usize>| -> Option<String> {
+        i.and_then(|i| baris.get(i)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    };
+    let repo = KaryawanRepository::new(st.db.clone());
+    let mut rincian: Vec<crate::models::ImporBarisHasil> = Vec::new();
+    let (mut berhasil, mut gagal) = (0usize, 0usize);
+    for (n, baris) in semua.iter().skip(1).enumerate() {
+        let nomor = n + 2; // baris 1 = header
+        let hasil: AppResult<String> = async {
+            let nama = ambil(baris, Some(i_nama)).ok_or_else(|| AppError::bad("nama wajib diisi"))?;
+            let email = ambil(baris, Some(i_email)).ok_or_else(|| AppError::bad("email wajib diisi"))?;
+            let gaji: i64 = ambil(baris, Some(i_gaji))
+                .and_then(|s| s.replace(['.', ' '], "").parse::<i64>().ok())
+                .ok_or_else(|| AppError::bad("gaji_pokok harus angka"))?;
+            // Atasan opsional: cocokkan lewat email karyawan.
+            let atasan_id = match ambil(baris, idx("atasan_email")) {
+                Some(em) => Some(repo.find_by_email(&em).await?
+                    .ok_or_else(|| AppError::bad(format!("atasan dengan email {em} tidak ditemukan")))?.id),
+                None => None,
+            };
+            let input = KaryawanInput {
+                nama: nama.clone(), email: email.clone(),
+                telepon: ambil(baris, idx("telepon")),
+                divisi: ambil(baris, Some(i_divisi)).ok_or_else(|| AppError::bad("divisi wajib diisi"))?,
+                jabatan: ambil(baris, Some(i_jabatan)).ok_or_else(|| AppError::bad("jabatan wajib diisi"))?,
+                tanggal_masuk: ambil(baris, Some(i_masuk)).ok_or_else(|| AppError::bad("tanggal_masuk wajib diisi"))?,
+                gaji_pokok: gaji, status: None,
+                status_ptkp: ambil(baris, idx("status_ptkp")),
+                npwp: None, kelas_risiko_jkk: None,
+                ikut_bpjs_kes: None, ikut_bpjs_tk: None,
+                nama_bank: None, rekening_bank: None,
+                atasan_id,
+                jenis_kelamin: ambil(baris, idx("jenis_kelamin")),
+                provinsi: ambil(baris, idx("provinsi")),
+                kabupaten_kota: ambil(baris, idx("kabupaten_kota")),
+            };
+            validasi::validasi_karyawan(&input)?;
+            if repo.find_by_email(&input.email).await?.is_some() {
+                return Err(validasi::error_email_duplikat());
+            }
+            let dibuat = repo.create(&input).await?;
+            Ok(format!("{} tersimpan (id {})", dibuat.nama, dibuat.id))
+        }.await;
+        match hasil {
+            Ok(pesan) => { berhasil += 1; rincian.push(crate::models::ImporBarisHasil { baris: nomor, berhasil: true, pesan }); }
+            Err(e) => {
+                gagal += 1;
+                let pesan = match &e { AppError::BadRequest(m) | AppError::Conflict(m) | AppError::NotFound(m) => m.clone(), _ => "kesalahan server".to_string() };
+                rincian.push(crate::models::ImporBarisHasil { baris: nomor, berhasil: false, pesan });
+            }
+        }
+    }
+    let total = rincian.len();
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "IMPOR", "karyawan", None,
+        format!("Impor CSV karyawan: {berhasil} berhasil, {gagal} gagal dari {total} baris")).await;
+    Ok(Json(crate::models::ImporHasil { total, berhasil, gagal, rincian }))
 }

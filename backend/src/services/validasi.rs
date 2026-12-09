@@ -37,6 +37,12 @@ pub const JENIS_KONTRAK: [&str; 2] = ["PKWT", "PKWTT"];
 pub const STATUS_KONTRAK: [&str; 4] = ["Berjalan", "Berakhir", "Diperpanjang", "Dikonversi"];
 pub const JENIS_KOMPONEN: [&str; 2] = ["PENGHASILAN", "POTONGAN"];
 pub const BASIS_KOMPONEN: [&str; 5] = ["NOMINAL", "PERSEN_POKOK", "PERSEN_BRUTO", "MANUAL", "OTOMATIS"];
+pub const JENIS_KELAMIN: [&str; 2] = ["L", "P"];
+pub const JENIS_KARIER: [&str; 6] = ["MUTASI", "PROMOSI", "DEMOSI", "PERUBAHAN_JABATAN", "PERUBAHAN_GAJI", "LAINNYA"];
+pub const TINGKAT_SP: [&str; 3] = ["SP1", "SP2", "SP3"];
+pub const STATUS_SP: [&str; 3] = ["AKTIF", "DICABUT", "DIARSIPKAN"];
+pub const STATUS_KLAIM: [&str; 5] = ["MENUNGGU_ATASAN", "MENUNGGU_HR", "Disetujui", "Ditolak", "Dibatalkan"];
+pub const STATUS_KASBON: [&str; 3] = ["AKTIF", "LUNAS", "DIBATALKAN"];
 pub const STATUS_PAYROLL: [&str; 2] = ["Proses", "Terbayar"];
 pub const STATUS_LOWONGAN: [&str; 2] = ["Aktif", "Ditutup"];
 pub const TAHAP_KANDIDAT: [&str; 6] = ["Melamar", "Screening", "Wawancara", "Offering", "Diterima", "Ditolak"];
@@ -46,10 +52,13 @@ pub const PEMILIK_KARYAWAN: &str = "KARYAWAN";
 pub const PEMILIK_KANDIDAT: &str = "KANDIDAT";
 pub const PEMILIK_CUTI: &str = "CUTI";
 pub const PEMILIK_DINAS: &str = "DINAS";
+pub const PEMILIK_KLAIM: &str = "KLAIM";
 pub const KATEGORI_KARYAWAN: [&str; 11] = ["KTP", "KK", "NPWP", "Ijazah", "Transkrip Nilai", "Foto", "CV", "Kontrak Kerja", "Paklaring", "Sertifikat", "Lainnya"];
 pub const KATEGORI_KANDIDAT: [&str; 2] = ["CV", "Lainnya"];
 pub const KATEGORI_CUTI: [&str; 2] = ["Surat Dokter", "Bukti Lainnya"];
 pub const KATEGORI_DINAS: [&str; 4] = ["Surat Tugas", "Bukti Transport", "Bukti Penginapan", "Lainnya"];
+/// Kategori lampiran klaim reimbursement (migrasi 016).
+pub const KATEGORI_KLAIM: [&str; 2] = ["Bukti Klaim", "Lainnya"];
 /// Batas ukuran berkas dokumen: 5 MB.
 pub const MAKS_UKURAN_DOKUMEN: usize = 5 * 1024 * 1024;
 
@@ -60,6 +69,7 @@ pub fn validasi_kategori_dokumen(pemilik_tipe: &str, kategori: &str) -> AppResul
         PEMILIK_KANDIDAT => &KATEGORI_KANDIDAT,
         PEMILIK_CUTI => &KATEGORI_CUTI,
         PEMILIK_DINAS => &KATEGORI_DINAS,
+        PEMILIK_KLAIM => &KATEGORI_KLAIM,
         _ => return Err(AppError::bad("tipe pemilik dokumen tidak valid")),
     };
     validasi_enum(kategori, "kategori", daftar)
@@ -187,6 +197,12 @@ pub fn validasi_karyawan(i: &KaryawanInput) -> AppResult<()> {
     if let Some(b) = &i.nama_bank { maks(b, "nama_bank", 100)?; }
     if let Some(r) = &i.rekening_bank { maks(r, "rekening_bank", 32)?; }
     if let Some(a) = i.atasan_id { validasi_id(a, "atasan_id")?; }
+    // Jenis kelamin & wilayah (migrasi 013).
+    if let Some(j) = &i.jenis_kelamin {
+        if !j.trim().is_empty() { validasi_enum(j, "jenis_kelamin", &JENIS_KELAMIN)?; }
+    }
+    if let Some(p) = &i.provinsi { maks(p, "provinsi", 100)?; }
+    if let Some(k) = &i.kabupaten_kota { maks(k, "kabupaten_kota", 100)?; }
     Ok(())
 }
 
@@ -309,6 +325,82 @@ pub fn validasi_kontrak(i: &crate::models::KontrakInput) -> AppResult<()> {
         }
     }
     if let Some(c) = &i.catatan { maks(c, "catatan", 1000)?; }
+    Ok(())
+}
+
+/// Upah minimum (migrasi 014): provinsi wajib; kabupaten/kota
+/// opsional (kosong = UMP provinsi); tahun & nilai wajar.
+pub fn validasi_upah_minimum(i: &crate::models::UpahMinimumInput) -> AppResult<()> {
+    wajib_maks(&i.provinsi, "provinsi", 100)?;
+    if let Some(k) = &i.kabupaten_kota { maks(k, "kabupaten_kota", 100)?; }
+    if !(2000..=2100).contains(&i.tahun) {
+        return Err(AppError::bad("tahun upah minimum harus dalam rentang 2000-2100"));
+    }
+    if i.nilai <= 0 { return Err(AppError::bad("nilai upah minimum harus lebih besar dari 0")); }
+    Ok(())
+}
+
+/// Riwayat karier (migrasi 015): tanggal sah; jenis enum; snapshot
+/// teks dibatasi panjangnya.
+pub fn validasi_karier(i: &crate::models::KarierInput) -> AppResult<()> {
+    validasi_tanggal(&i.tanggal_efektif, "tanggal_efektif")?;
+    validasi_enum(&i.jenis, "jenis", &JENIS_KARIER)?;
+    if let Some(d) = &i.dari { maks(d, "dari", 255)?; }
+    if let Some(k) = &i.ke { maks(k, "ke", 255)?; }
+    if let Some(k) = &i.keterangan { maks(k, "keterangan", 1000)?; }
+    Ok(())
+}
+
+/// Surat peringatan (migrasi 015): tingkat enum; alasan wajib;
+/// berlaku_sampai tidak boleh sebelum tanggal terbit.
+pub fn validasi_sp(i: &crate::models::SpInput) -> AppResult<()> {
+    validasi_enum(&i.tingkat, "tingkat", &TINGKAT_SP)?;
+    wajib_maks(&i.alasan, "alasan", 1000)?;
+    let t = validasi_tanggal(&i.tanggal, "tanggal")?;
+    let s = validasi_tanggal(&i.berlaku_sampai, "berlaku_sampai")?;
+    if s < t {
+        return Err(AppError::bad("berlaku_sampai tidak boleh lebih awal dari tanggal SP"));
+    }
+    Ok(())
+}
+
+pub fn validasi_status_sp(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_SP) }
+pub fn validasi_status_klaim(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_KLAIM) }
+pub fn validasi_status_kasbon(s: &str) -> AppResult<()> { validasi_enum(s, "status", &STATUS_KASBON) }
+
+/// Kategori klaim (migrasi 016): nama wajib.
+pub fn validasi_kategori_klaim(nama: &str) -> AppResult<()> { wajib_maks(nama, "nama", 100) }
+
+/// Klaim (migrasi 016): karyawan & kategori sah (dicek pemanggil),
+/// tanggal sah, nominal > 0.
+pub fn validasi_klaim(i: &crate::models::KlaimInput) -> AppResult<()> {
+    validasi_id(i.karyawan_id, "karyawan_id")?;
+    validasi_id(i.kategori_id, "kategori_id")?;
+    validasi_tanggal(&i.tanggal, "tanggal")?;
+    if i.nominal <= 0 { return Err(AppError::bad("nominal klaim harus lebih besar dari 0")); }
+    if let Some(k) = &i.keterangan { maks(k, "keterangan", 1000)?; }
+    Ok(())
+}
+
+/// Kasbon (migrasi 016): nominal & cicilan > 0; cicilan tidak
+/// boleh melebihi nominal.
+pub fn validasi_kasbon(i: &crate::models::KasbonInput) -> AppResult<()> {
+    validasi_id(i.karyawan_id, "karyawan_id")?;
+    validasi_tanggal(&i.tanggal, "tanggal")?;
+    if i.nominal <= 0 { return Err(AppError::bad("nominal kasbon harus lebih besar dari 0")); }
+    if i.cicilan_per_bulan <= 0 { return Err(AppError::bad("cicilan_per_bulan harus lebih besar dari 0")); }
+    if i.cicilan_per_bulan > i.nominal {
+        return Err(AppError::bad("cicilan_per_bulan tidak boleh melebihi nominal kasbon"));
+    }
+    if let Some(k) = &i.keterangan { maks(k, "keterangan", 1000)?; }
+    Ok(())
+}
+
+/// Ubah kasbon: cicilan > 0 (perbandingan terhadap sisa kasbon
+/// diperiksa pemanggil yang tahu pembayaran tercatat).
+pub fn validasi_kasbon_update(i: &crate::models::KasbonUpdateInput) -> AppResult<()> {
+    if i.cicilan_per_bulan <= 0 { return Err(AppError::bad("cicilan_per_bulan harus lebih besar dari 0")); }
+    if let Some(k) = &i.keterangan { maks(k, "keterangan", 1000)?; }
     Ok(())
 }
 

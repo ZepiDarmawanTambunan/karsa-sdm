@@ -106,13 +106,15 @@ async fn resp(st: &AppState, l: crate::entities::lembur::Model) -> LemburRespons
     }
 }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<LemburResponse>>> {
+pub async fn list(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<LemburResponse>>> {
     if let Some(s) = &q.status { if !s.is_empty() { validasi::validasi_status_lembur(s)?; } }
     if let Some(p) = &q.periode { if !p.is_empty() { validasi::validasi_periode(p, "periode")?; } }
     if let Some(k) = q.karyawan_id { validasi::validasi_id(k, "karyawan_id")?; }
+    // Self-service: peran Karyawan hanya melihat lemburnya sendiri.
+    let filter = if user.peran == "Karyawan" { user.karyawan_id } else { q.karyawan_id };
     let repo = LemburRepository::new(st.db.clone());
     let mut out = Vec::new();
-    for l in repo.list(q.karyawan_id, q.status.as_deref(), q.periode.as_deref()).await? {
+    for l in repo.list(filter, q.status.as_deref(), q.periode.as_deref()).await? {
         out.push(resp(&st, l).await);
     }
     Ok(Json(out))
@@ -125,8 +127,12 @@ pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<S
     Ok(Json(resp(&st, l).await))
 }
 
-pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<LemburInput>) -> AppResult<Json<LemburResponse>> {
+pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<LemburInput>) -> AppResult<Json<LemburResponse>> {
     validasi::validasi_lembur(&body)?;
+    // Self-service: akun Karyawan hanya mengajukan untuk dirinya.
+    if user.peran == "Karyawan" && user.karyawan_id != Some(body.karyawan_id) {
+        return Err(AppError::Forbidden("akun Karyawan hanya dapat mengajukan lembur untuk dirinya sendiri".into()));
+    }
     let k = KaryawanRepository::new(st.db.clone()).find_by_id(body.karyawan_id).await?
         .ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
     if k.status == "Nonaktif" {
@@ -186,6 +192,9 @@ pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw)
     }
     let l = repo.update_status(id, target, &sekarang()).await?
         .ok_or_else(|| AppError::not_found("lembur tidak ditemukan"))?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "KEPUTUSAN", "lembur", Some(l.id),
+        format!("Lembur #{} {} -> {} oleh {}", l.id, existing.status, l.status, user.nama)).await;
     Ok(Json(resp(&st, l).await))
 }
 

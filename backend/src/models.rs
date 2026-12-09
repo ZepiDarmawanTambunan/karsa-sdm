@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 pub struct LoginRequest { pub email: String, pub password: String }
 #[derive(Serialize)]
-pub struct UserPublic { pub id: i32, pub nama: String, pub email: String, pub peran: String }
+pub struct UserPublic { pub id: i32, pub nama: String, pub email: String, pub peran: String, pub karyawan_id: Option<i32> }
 #[derive(Serialize)]
 pub struct LoginResponse { pub token: String, pub user: UserPublic }
 
@@ -50,6 +50,10 @@ pub struct KaryawanInput {
     pub ikut_bpjs_kes: Option<bool>, pub ikut_bpjs_tk: Option<bool>,
     pub nama_bank: Option<String>, pub rekening_bank: Option<String>,
     pub atasan_id: Option<i32>,
+    // Jenis kelamin & wilayah (migrasi 013): jenis_kelamin "L"/"P";
+    // provinsi + kabupaten_kota untuk pencocokan upah minimum.
+    pub jenis_kelamin: Option<String>,
+    pub provinsi: Option<String>, pub kabupaten_kota: Option<String>,
 }
 pub type KaryawanResponse = crate::entities::karyawan::Model;
 
@@ -61,6 +65,17 @@ pub struct AbsensiResponse {
     // Snapshot jadwal yang berlaku saat check-in (migrasi 004).
     pub jadwal_nama: Option<String>, pub jadwal_masuk: Option<String>, pub jadwal_keluar: Option<String>,
     pub keterangan: Option<String>,
+    // Snapshot lokasi check-in (migrasi 013).
+    pub lokasi_lat: Option<f64>, pub lokasi_long: Option<f64>,
+    pub jarak_meter: Option<f64>, pub penanda_lokasi: Option<String>,
+}
+/// Body check-in: karyawan + koordinat perangkat OPSIONAL. Tanpa
+/// koordinat (izin ditolak / geolocation tak tersedia) check-in
+/// tetap dicatat dengan penanda TANPA_LOKASI.
+#[derive(Deserialize)]
+pub struct CheckinInput {
+    pub karyawan_id: i32,
+    pub lat: Option<f64>, pub long: Option<f64>,
 }
 
 // ---------- Jam Kerja & Roster (fixed + shift, migrasi 004) ----------
@@ -210,6 +225,15 @@ pub struct DashboardResponse {
     // Widget pengingat kontrak (migrasi 011): kontrak Berjalan yang
     // berakhir dalam 30 hari ke depan (termasuk yang sudah lewat).
     pub kontrak_segera_berakhir: Vec<KontrakResponse>,
+    // Widget SP aktif (migrasi 015): surat peringatan yang masih
+    // berlaku hari ini.
+    pub sp_aktif: Vec<SpResponse>,
+    // Peringatan upah minimum (migrasi 014): karyawan Aktif yang
+    // gaji pokoknya di bawah upah minimum wilayah & tahun berjalan.
+    pub karyawan_di_bawah_umk: Vec<PeringatanUmkItem>,
+    // Antrean klaim menunggu (migrasi 016) ikut dihitung dalam
+    // pengajuan_menunggu_jumlah; rincian klaim ada di halaman Klaim.
+    pub klaim_menunggu_jumlah: i64,
 }
 
 // ---------- Parameter Sistem (migrasi 007) ----------
@@ -246,6 +270,9 @@ pub struct KomponenGajiInput {
     pub nama: String, pub jenis: String, pub basis: String,
     pub nilai_persen: Option<f64>, pub nilai_nominal: Option<i64>,
     pub kena_pajak: Option<bool>, pub masuk_dasar_bpjs: Option<bool>, pub tetap: Option<bool>,
+    // Hanya dipakai PUT (edit definisi): status aktif komponen.
+    // Pada POST (buat baru) diabaikan — komponen baru selalu aktif.
+    pub aktif: Option<bool>,
 }
 #[derive(Serialize)]
 pub struct PenugasanKomponenResponse {
@@ -321,4 +348,109 @@ pub struct KontrakPerpanjangInput {
     // Nomor kontrak baru; bawaan: nomor lama + "-P".
     pub nomor_kontrak_baru: Option<String>,
     pub catatan: Option<String>,
+}
+
+// ---------- Upah Minimum (migrasi 014) ----------
+pub type UpahMinimumResponse = crate::entities::upah_minimum::Model;
+#[derive(Deserialize)]
+pub struct UpahMinimumInput {
+    pub provinsi: String, pub kabupaten_kota: Option<String>,
+    pub tahun: i32, pub nilai: i64,
+}
+/// Satu karyawan yang gaji pokoknya di bawah upah minimum yang
+/// berlaku untuk wilayah & tahunnya.
+#[derive(Serialize)]
+pub struct PeringatanUmkItem {
+    pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub gaji_pokok: i64, pub provinsi: String, pub kabupaten_kota: Option<String>,
+    pub upah_minimum: i64, pub wilayah_label: String, pub tahun: i32,
+}
+
+// ---------- Riwayat Karier & Surat Peringatan (migrasi 015) ----------
+#[derive(Deserialize)]
+pub struct KarierInput {
+    pub tanggal_efektif: String, pub jenis: String,
+    pub dari: Option<String>, pub ke: Option<String>, pub keterangan: Option<String>,
+}
+#[derive(Serialize)]
+pub struct KarierResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String,
+    pub tanggal_efektif: String, pub jenis: String,
+    pub dari: Option<String>, pub ke: Option<String>, pub keterangan: Option<String>,
+    pub dibuat_pada: String,
+}
+#[derive(Deserialize)]
+pub struct SpInput {
+    pub tingkat: String, pub tanggal: String, pub alasan: String, pub berlaku_sampai: String,
+}
+#[derive(Serialize)]
+pub struct SpResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String,
+    pub tingkat: String, pub tanggal: String, pub alasan: String,
+    pub berlaku_sampai: String, pub status: String,
+    /// Status tampil terhitung: BERLAKU (masih dalam masa berlaku),
+    /// BERAKHIR (lewat masa berlaku), DICABUT, atau DIARSIPKAN.
+    pub status_tampil: String, pub dibuat_pada: String,
+}
+#[derive(Deserialize)]
+pub struct SpStatusInput { pub status: String }
+
+// ---------- Klaim & Kasbon (migrasi 016) ----------
+pub type KategoriKlaimResponse = crate::entities::kategori_klaim::Model;
+#[derive(Deserialize)]
+pub struct KategoriKlaimInput { pub nama: String }
+#[derive(Deserialize)]
+pub struct KlaimInput {
+    pub karyawan_id: i32, pub kategori_id: i32, pub tanggal: String,
+    pub nominal: i64, pub keterangan: Option<String>,
+}
+#[derive(Serialize)]
+pub struct KlaimResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub kategori_id: Option<i32>, pub kategori: String, pub tanggal: String,
+    pub nominal: i64, pub keterangan: Option<String>, pub status: String,
+    pub status_label: String, pub masuk_payroll: bool, pub payroll_id: Option<i32>,
+    pub dibuat_pada: String,
+}
+#[derive(Deserialize)]
+pub struct KasbonInput {
+    pub karyawan_id: i32, pub tanggal: String, pub nominal: i64,
+    pub cicilan_per_bulan: i64, pub keterangan: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct KasbonUpdateInput {
+    pub cicilan_per_bulan: i64, pub keterangan: Option<String>,
+}
+#[derive(Serialize)]
+pub struct KasbonResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub tanggal: String, pub nominal: i64, pub cicilan_per_bulan: i64,
+    pub total_terbayar: i64, pub sisa: i64, pub status: String,
+    pub keterangan: Option<String>, pub dibuat_pada: String,
+}
+
+// ---------- Audit Log (migrasi 017) ----------
+pub type AuditResponse = crate::entities::audit_log::Model;
+
+// ---------- Rekap PPh Tahunan (gaya 1721-A1, rekap internal) ----------
+#[derive(Serialize)]
+pub struct RekapPajakItem {
+    pub karyawan_id: i32, pub karyawan_nama: String, pub status_ptkp: Option<String>,
+    pub jumlah_bulan: i64, pub total_bruto: i64,
+    pub biaya_jabatan: i64, pub iuran_karyawan: i64, pub total_pengurang: i64,
+    pub pph_terutang: i64, pub pph_dibayar: i64, pub selisih: i64,
+    /// REKONSILIASI_DESEMBER bila tahun itu punya baris bulan
+    /// terakhir resmi; selain itu JUMLAH_BULANAN.
+    pub sumber_pph: String,
+}
+
+// ---------- Impor Karyawan CSV ----------
+#[derive(Serialize)]
+pub struct ImporBarisHasil {
+    pub baris: usize, pub berhasil: bool, pub pesan: String,
+}
+#[derive(Serialize)]
+pub struct ImporHasil {
+    pub total: usize, pub berhasil: usize, pub gagal: usize,
+    pub rincian: Vec<ImporBarisHasil>,
 }

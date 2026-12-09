@@ -23,6 +23,14 @@ pub struct Model {
     pub jadwal_keluar_snapshot: Option<String>,
     // Keterangan konteks, mis. "Di luar hari kerja (pola tetap)".
     pub keterangan: Option<String>,
+    // Snapshot lokasi check-in (migrasi 013): koordinat perangkat,
+    // jarak terhitung dari titik kantor, dan penanda
+    // DALAM_RADIUS/LUAR_RADIUS/TANPA_LOKASI. Semua NULL bila fitur
+    // lokasi tidak aktif (parameter kantor.* kosong).
+    pub lokasi_lat: Option<f64>,
+    pub lokasi_long: Option<f64>,
+    pub jarak_meter: Option<f64>,
+    pub penanda_lokasi: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

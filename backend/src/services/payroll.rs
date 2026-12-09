@@ -293,6 +293,42 @@ pub async fn generate_payroll(db: &DatabaseConnection, periode: &str, paksa_bula
             });
         }
 
+        // 2b) Klaim Disetujui periode ini (migrasi 016) -> penghasilan
+        // NON-kena-pajak (reimbursement): tidak menambah bruto pajak
+        // dan tidak masuk dasar BPJS. Satu baris rincian per klaim
+        // agar slip transparan; klaim ditandai masuk payroll setelah
+        // baris payroll tersimpan (idempoten seperti lembur).
+        let klaim_repo = crate::repositories::KlaimRepository::new(db.clone());
+        let klaim_rows = klaim_repo.list_disetujui_belum_payroll(k.id, periode).await?;
+        for kl in &klaim_rows {
+            komponen.push(KomponenHitung {
+                nama: format!("Klaim {}", kl.kategori_snapshot), jenis: "PENGHASILAN".into(),
+                jumlah: kl.nominal, kena_pajak: false, masuk_dasar_bpjs: false, tetap: false,
+                keterangan: Some(format!("Reimbursement klaim #{} tanggal {} (non-kena pajak)", kl.id, kl.tanggal)),
+            });
+        }
+
+        // 2c) Kasbon AKTIF (migrasi 016) -> potongan non-pajak
+        // sebesar min(cicilan, sisa). Pembayaran dicatat setelah
+        // baris payroll tersimpan (satu baris per kasbon per
+        // payroll, UNIQUE) — dan karena baris payroll yang sudah
+        // ada dilewati di awal loop, generate ulang tidak pernah
+        // menggandakan potongan.
+        let mut potongan_kasbon: Vec<(i32, i64, i64)> = Vec::new(); // (kasbon_id, potongan, sisa_sesudah)
+        for kb in klaim_repo.list_kasbon_aktif_karyawan(k.id).await? {
+            let terbayar = klaim_repo.total_terbayar(kb.id).await?;
+            let sisa = kb.nominal - terbayar;
+            if sisa <= 0 { continue; }
+            let potong = kb.cicilan_per_bulan.min(sisa);
+            if potong <= 0 { continue; }
+            komponen.push(KomponenHitung {
+                nama: "Potongan Kasbon".into(), jenis: "POTONGAN".into(), jumlah: potong,
+                kena_pajak: false, masuk_dasar_bpjs: false, tetap: false,
+                keterangan: Some(format!("Cicilan kasbon #{} — sisa setelah potongan Rp{}", kb.id, sisa - potong)),
+            });
+            potongan_kasbon.push((kb.id, potong, sisa - potong));
+        }
+
         // 3) Hitung dua fase: bruto dulu (untuk mencari tarif TER
         // dari tabel data), lalu hasil final dengan tarif itu.
         let kelas_jkk = k.kelas_risiko_jkk.unwrap_or(konteks.jkk_kelas_perusahaan);
@@ -356,6 +392,18 @@ pub async fn generate_payroll(db: &DatabaseConnection, periode: &str, paksa_bula
         let dibuat = payroll_repo.create_resmi(&baris, &hasil.detail).await?;
         for l in &lembur_rows {
             lembur_repo.tandai_masuk_payroll(l.id, dibuat.id).await?;
+        }
+        // Tandai klaim masuk payroll + catat pembayaran kasbon
+        // (migrasi 016) pada baris payroll yang baru tersimpan.
+        let sekarang = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+        for kl in &klaim_rows {
+            klaim_repo.tandai_masuk_payroll(kl.id, dibuat.id, &sekarang).await?;
+        }
+        for (kasbon_id, potong, sisa_sesudah) in &potongan_kasbon {
+            klaim_repo.catat_pembayaran(*kasbon_id, dibuat.id, *potong, &sekarang).await?;
+            if *sisa_sesudah <= 0 {
+                klaim_repo.set_status_kasbon(*kasbon_id, "LUNAS", &sekarang).await?;
+            }
         }
     }
     Ok(payroll_repo.list(Some(periode)).await?)
