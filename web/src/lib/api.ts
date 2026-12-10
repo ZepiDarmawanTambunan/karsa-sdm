@@ -266,7 +266,7 @@ export interface Payroll {
   bulan_terakhir?: boolean; versi_parameter?: string | null;
   detail?: PayrollDetail[];
 }
-export interface Lowongan { id: number; posisi?: string; judul?: string; divisi?: string; status?: string; jumlah_pelamar?: number; jumlah_kandidat?: number }
+export interface Lowongan { id: number; posisi?: string; judul?: string; divisi?: string; penempatan?: string; status?: string; jumlah_pelamar?: number; jumlah_kandidat?: number }
 export interface Kandidat {
   id: number; nama: string; email?: string; telepon?: string; posisi?: string;
   lowongan_id?: number; tahap: string;

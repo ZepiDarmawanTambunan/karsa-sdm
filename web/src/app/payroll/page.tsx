@@ -3,8 +3,14 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import AppShell, { PageHead, ErrorBox } from "@/components/AppShell";
 import { api, asList, downloadWithAuth, errMsg, rupiah, type Payroll } from "@/lib/api";
+import { useAuth } from "@/store/auth";
 
 export default function PayrollPage() {
+  // Generate & penandaan Terbayar hanya Admin HR (backend menegakkan
+  // 403; tombol disembunyikan agar peran lain tidak menekan aksi yang
+  // pasti ditolak).
+  const peran = useAuth((s) => s.user?.peran);
+  const adminHr = peran === "Admin HR";
   const now = new Date();
   const [periode, setPeriode] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
   const [list, setList] = useState<Payroll[]>([]);
@@ -45,7 +51,7 @@ export default function PayrollPage() {
             <label>Periode</label>
             <input type="month" value={periode} onChange={(e) => setPeriode(e.target.value)} />
           </div>
-          <button className="btn" onClick={generate}>⚙ Generate Payroll</button>
+          {adminHr && <button className="btn" onClick={generate}>⚙ Generate Payroll</button>}
           <button className="btn ghost" onClick={() => ekspor("ekspor")}>⬇ Ekspor Register</button>
           <button className="btn ghost" onClick={() => ekspor("ekspor-pph")}>⬇ Ekspor PPh 21</button>
           <button className="btn ghost" onClick={() => ekspor("ekspor-bpjs")}>⬇ Ekspor BPJS</button>
@@ -67,7 +73,7 @@ export default function PayrollPage() {
                     <td>
                       <div className="rowflex">
                         <Link href={`/payroll/${p.id}`} className="btn small mustard">Slip</Link>
-                        <button className="btn small olive" disabled={p.status === "Terbayar"} onClick={() => bayar(p.id)}>Tandai Terbayar</button>
+                        {adminHr && <button className="btn small olive" disabled={p.status === "Terbayar"} onClick={() => bayar(p.id)}>Tandai Terbayar</button>}
                       </div>
                     </td>
                   </tr>

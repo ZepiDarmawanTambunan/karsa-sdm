@@ -62,11 +62,14 @@ export default function DokumenPanel({
     if (!pemilikId) { setList([]); return; }
     setMemuat(true);
     try {
-      setList(asList<Dokumen>(await api.get(pathDokumen(pemilikTipe, pemilikId))));
+      // Admin HR (bisaArsip) juga menerima dokumen terarsip agar
+      // dapat dipulihkan dari seksi "Dokumen Terarsip" di bawah.
+      const path = pathDokumen(pemilikTipe, pemilikId) + (bisaArsip ? "?termasuk_arsip=true" : "");
+      setList(asList<Dokumen>(await api.get(path)));
       setError("");
     } catch (e) { setError(errMsg(e)); }
     finally { setMemuat(false); }
-  }, [pemilikTipe, pemilikId]);
+  }, [pemilikTipe, pemilikId, bisaArsip]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -85,11 +88,24 @@ export default function DokumenPanel({
     setMengarsipId(d.id); setError(""); setNotice("");
     try {
       await api.requestDelete(`/dokumen/${d.id}`);
-      setNotice(`Dokumen "${d.nama_asli}" diarsipkan. Dokumen terarsip dapat dipulihkan oleh Admin HR lewat pemulihan dokumen (PUT /dokumen/${d.id}/pulihkan).`);
+      setNotice(`Dokumen "${d.nama_asli}" diarsipkan. Dokumen ini kini ada di seksi "Dokumen Terarsip" di bawah dan dapat dipulihkan dari sana.`);
       await load();
       onBerubah?.();
     } catch (e) { setError(errMsg(e)); }
     finally { setMengarsipId(null); }
+  }
+
+  const [memulihkanId, setMemulihkanId] = useState<number | null>(null);
+
+  async function pulihkan(d: Dokumen) {
+    setMemulihkanId(d.id); setError(""); setNotice("");
+    try {
+      await api.put(`/dokumen/${d.id}/pulihkan`, {});
+      setNotice(`Dokumen "${d.nama_asli}" dipulihkan dan kembali tampil dalam daftar aktif.`);
+      await load();
+      onBerubah?.();
+    } catch (e) { setError(errMsg(e)); }
+    finally { setMemulihkanId(null); }
   }
 
   /** Validasi klien sebelum kirim — mengembalikan pesan error lokal atau null. */
@@ -131,6 +147,8 @@ export default function DokumenPanel({
   }
 
   const accept = ekstensiDiizinkan(pemilikTipe).map((x) => `.${x}`).join(",");
+  const aktif = list.filter((d) => d.aktif);
+  const terarsip = list.filter((d) => !d.aktif);
 
   return (
     <div className="card" style={{ marginTop: 14 }}>
@@ -140,14 +158,14 @@ export default function DokumenPanel({
 
       {memuat ? (
         <div className="empty">Memuat dokumen…</div>
-      ) : list.length === 0 ? (
+      ) : aktif.length === 0 ? (
         <div className="empty">Belum ada dokumen aktif.</div>
       ) : (
         <div style={{ overflowX: "auto" }}>
           <table>
             <thead><tr><th>Nama Berkas</th><th>Kategori</th><th>Ukuran</th><th>Diunggah Oleh</th><th>Tanggal</th><th>Aksi</th></tr></thead>
             <tbody>
-              {list.map((d) => (
+              {aktif.map((d) => (
                 <tr key={d.id}>
                   <td><b>{d.nama_asli}</b></td>
                   <td><span className="chip default">{d.kategori}</span></td>
@@ -170,6 +188,33 @@ export default function DokumenPanel({
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {bisaArsip && terarsip.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <h4 style={{ margin: "0 0 8px" }}>🗄️ Dokumen Terarsip</h4>
+          <div style={{ overflowX: "auto" }}>
+            <table>
+              <thead><tr><th>Nama Berkas</th><th>Kategori</th><th>Ukuran</th><th>Diunggah Oleh</th><th>Tanggal</th><th>Aksi</th></tr></thead>
+              <tbody>
+                {terarsip.map((d) => (
+                  <tr key={d.id} style={{ opacity: 0.75 }}>
+                    <td><b>{d.nama_asli}</b></td>
+                    <td><span className="chip default">{d.kategori}</span></td>
+                    <td>{formatUkuran(d.ukuran)}</td>
+                    <td>{d.diupload_oleh || "—"}</td>
+                    <td>{formatTanggal(d.dibuat_pada)}</td>
+                    <td>
+                      <button className="btn small olive" type="button" disabled={memulihkanId === d.id} onClick={() => pulihkan(d)}>
+                        {memulihkanId === d.id ? "Memulihkan…" : "Pulihkan"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

@@ -82,6 +82,34 @@ export default function KlaimPage() {
     } catch (err) { setError(errMsg(err)); }
   }
 
+  async function toggleKategori(k: KategoriKlaim) {
+    try {
+      await api.put(`/kategori-klaim/${k.id}/status`, { aktif: !k.aktif });
+      setNotice(`Kategori "${k.nama}" ${k.aktif ? "dinonaktifkan" : "diaktifkan kembali"}.`); load();
+    } catch (err) { setError(errMsg(err)); }
+  }
+
+  // Ubah kasbon AKTIF: hanya cicilan & keterangan (kontrak backend
+  // KasbonUpdateInput; nominal/tanggal tidak berubah setelah dibuat).
+  const [editKasbon, setEditKasbon] = useState<Kasbon | null>(null);
+  const [formEditKasbon, setFormEditKasbon] = useState({ cicilan_per_bulan: 0, keterangan: "" });
+  function bukaEditKasbon(k: Kasbon) {
+    setEditKasbon(k);
+    setFormEditKasbon({ cicilan_per_bulan: k.cicilan_per_bulan, keterangan: k.keterangan || "" });
+    setTab("kasbon");
+  }
+  async function simpanEditKasbon(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editKasbon) return;
+    try {
+      await api.put(`/kasbon/${editKasbon.id}`, {
+        cicilan_per_bulan: Number(formEditKasbon.cicilan_per_bulan),
+        keterangan: formEditKasbon.keterangan || undefined,
+      });
+      setNotice(`Kasbon #${editKasbon.id} diperbarui.`); setEditKasbon(null); load();
+    } catch (err) { setError(errMsg(err)); }
+  }
+
   const menunggu = (s: string) => s === "MENUNGGU_ATASAN" || s === "MENUNGGU_HR";
 
   return (
@@ -128,6 +156,19 @@ export default function KlaimPage() {
                   <button className="btn small mustard" type="submit">+ Kategori</button>
                 </div>
               </form>
+            )}
+            {peran === "Admin HR" && kategori.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Kelola Kategori</div>
+                <div className="rowflex" style={{ flexWrap: "wrap", gap: 8 }}>
+                  {kategori.map((k) => (
+                    <span key={k.id} className={`chip ${k.aktif ? "aktif" : "nonaktif"}`}>
+                      {k.nama} · {k.aktif ? "Aktif" : "Nonaktif"}{" "}
+                      <button className="btn small ghost" type="button" onClick={() => toggleKategori(k)}>{k.aktif ? "Nonaktifkan" : "Aktifkan"}</button>
+                    </span>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
 
@@ -189,6 +230,22 @@ export default function KlaimPage() {
               </form>
             </div>
           )}
+          {editKasbon && (
+            <div className="card" style={{ marginBottom: 18 }}>
+              <h2 style={{ marginTop: 0 }}>Ubah Kasbon #{editKasbon.id} — {editKasbon.karyawan_nama}</h2>
+              <p style={{ fontSize: 13, marginTop: 0 }}>Hanya cicilan per bulan &amp; keterangan yang dapat diubah; cicilan tidak boleh melebihi sisa {rupiah(editKasbon.sisa)}.</p>
+              <form onSubmit={simpanEditKasbon}>
+                <div className="formgrid">
+                  <div><label>Cicilan per Bulan (Rp)</label><input type="number" min={1} required value={formEditKasbon.cicilan_per_bulan || ""} onChange={(e) => setFormEditKasbon({ ...formEditKasbon, cicilan_per_bulan: Number(e.target.value) })} /></div>
+                  <div><label>Keterangan</label><input value={formEditKasbon.keterangan} onChange={(e) => setFormEditKasbon({ ...formEditKasbon, keterangan: e.target.value })} /></div>
+                </div>
+                <div className="rowflex" style={{ marginTop: 12 }}>
+                  <button className="btn" type="submit">Simpan Perubahan</button>
+                  <button className="btn ghost" type="button" onClick={() => setEditKasbon(null)}>Batal</button>
+                </div>
+              </form>
+            </div>
+          )}
           <div className="card">
             <h2 style={{ marginTop: 0 }}>Daftar Kasbon</h2>
             {kasbon.length === 0 ? <div className="empty">Belum ada kasbon.</div> : (
@@ -200,7 +257,7 @@ export default function KlaimPage() {
                     <td>{k.tanggal}</td><td>{rupiah(k.nominal)}</td><td>{rupiah(k.cicilan_per_bulan)}</td>
                     <td>{rupiah(k.total_terbayar)}</td><td><b>{rupiah(k.sisa)}</b></td>
                     <td><span className={`chip ${k.status === "AKTIF" ? "menunggu" : k.status === "LUNAS" ? "disetujui" : "nonaktif"}`}>{k.status}</span></td>
-                    <td>{bisaKelola && k.status === "AKTIF" && k.total_terbayar === 0 && <button className="btn small brick" onClick={() => batalkanKasbon(k)}>Batalkan</button>}</td>
+                    <td>{bisaKelola && k.status === "AKTIF" && <div className="rowflex"><button className="btn small ghost" onClick={() => bukaEditKasbon(k)}>Ubah Cicilan</button>{k.total_terbayar === 0 && <button className="btn small brick" onClick={() => batalkanKasbon(k)}>Batalkan</button>}</div>}</td>
                   </tr>
                 ))}</tbody>
               </table></div>

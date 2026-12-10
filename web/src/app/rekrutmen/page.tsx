@@ -42,6 +42,11 @@ export default function RekrutmenPage() {
   const user = useAuth((s) => s.user);
   const isAdminHR = (user?.peran || "") === "Admin HR";
   const bisaUnggahDokumen = isAdminHR || (user?.peran || "") === "Manajer";
+  // Kelola lowongan & kandidat: Admin HR / Manajer (backend 403 selain itu).
+  const bisaKelola = bisaUnggahDokumen;
+  const [showFormLowongan, setShowFormLowongan] = useState(false);
+  const [editLowonganId, setEditLowonganId] = useState<number | null>(null);
+  const [formLowongan, setFormLowongan] = useState({ posisi: "", divisi: "", penempatan: "", status: "Aktif" });
   const [lowongan, setLowongan] = useState<Lowongan[]>([]);
   const [kandidat, setKandidat] = useState<Kandidat[]>([]);
   const [error, setError] = useState("");
@@ -70,6 +75,27 @@ export default function RekrutmenPage() {
     if (idx < 0 || k.tahap === "Ditolak" || k.tahap === "Diterima") return;
     pindah(k, TAHAP[idx + 1]);
   }
+  function bukaBuatLowongan() {
+    setEditLowonganId(null);
+    setFormLowongan({ posisi: "", divisi: "", penempatan: "", status: "Aktif" });
+    setShowFormLowongan(true);
+  }
+  function bukaUbahLowongan(l: Lowongan) {
+    setEditLowonganId(l.id);
+    setFormLowongan({ posisi: l.posisi || l.judul || "", divisi: l.divisi || "", penempatan: l.penempatan || "", status: l.status || "Aktif" });
+    setShowFormLowongan(true);
+  }
+  async function simpanLowongan(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const body = { posisi: formLowongan.posisi, divisi: formLowongan.divisi, penempatan: formLowongan.penempatan || null, status: formLowongan.status };
+      if (editLowonganId) { await api.put(`/lowongan/${editLowonganId}`, body); setNotice(`Lowongan "${formLowongan.posisi}" diperbarui.`); }
+      else { await api.post("/lowongan", body); setNotice(`Lowongan "${formLowongan.posisi}" dibuat.`); }
+      setShowFormLowongan(false); setEditLowonganId(null);
+      setFormLowongan({ posisi: "", divisi: "", penempatan: "", status: "Aktif" });
+      load();
+    } catch (err) { setError(errMsg(err)); }
+  }
   async function tambah(e: React.FormEvent) {
     e.preventDefault();
     try {
@@ -82,7 +108,8 @@ export default function RekrutmenPage() {
   return (
     <AppShell>
       <PageHead title="Rekrutmen" sub="Lowongan aktif dan papan pipeline kandidat.">
-        <button className="btn" onClick={() => setShowForm(!showForm)}>+ Tambah Kandidat</button>
+        {bisaKelola && <button className="btn ghost" onClick={bukaBuatLowongan}>+ Buat Lowongan</button>}
+        {bisaKelola && <button className="btn" onClick={() => setShowForm(!showForm)}>+ Tambah Kandidat</button>}
       </PageHead>
       <ErrorBox error={error} />
       {notice && <div className="notice">✅ {notice}</div>}
@@ -96,9 +123,28 @@ export default function RekrutmenPage() {
             <div style={{ fontFamily: "Fraunces, Georgia, serif", fontSize: 20, fontWeight: 900 }}>{l.posisi || l.judul || `Lowongan #${l.id}`}</div>
             <div className="lbl">{l.divisi || ""} {l.status ? `• ${l.status}` : ""}</div>
             {typeof (l.jumlah_kandidat ?? l.jumlah_pelamar) === "number" && <div style={{ fontSize: 13 }}>{l.jumlah_kandidat ?? l.jumlah_pelamar} kandidat</div>}
+            {bisaKelola && <div style={{ marginTop: 8 }}><button className="btn small ghost" onClick={() => bukaUbahLowongan(l)}>Ubah</button></div>}
           </div>
         ))}
       </div>
+
+      {showFormLowongan && (
+        <div className="card" style={{ marginBottom: 18 }}>
+          <h2 style={{ marginTop: 0 }}>{editLowonganId ? "Ubah Lowongan" : "Buat Lowongan"}</h2>
+          <form onSubmit={simpanLowongan}>
+            <div className="formgrid">
+              <div><label>Posisi</label><input required value={formLowongan.posisi} onChange={(e) => setFormLowongan({ ...formLowongan, posisi: e.target.value })} /></div>
+              <div><label>Divisi</label><input required value={formLowongan.divisi} onChange={(e) => setFormLowongan({ ...formLowongan, divisi: e.target.value })} /></div>
+              <div><label>Penempatan</label><input value={formLowongan.penempatan} onChange={(e) => setFormLowongan({ ...formLowongan, penempatan: e.target.value })} /></div>
+              <div><label>Status</label><select value={formLowongan.status} onChange={(e) => setFormLowongan({ ...formLowongan, status: e.target.value })}><option value="Aktif">Aktif</option><option value="Ditutup">Ditutup</option></select></div>
+            </div>
+            <div className="rowflex" style={{ marginTop: 14 }}>
+              <button className="btn" type="submit">{editLowonganId ? "Simpan Perubahan" : "Buat Lowongan"}</button>
+              <button className="btn ghost" type="button" onClick={() => { setShowFormLowongan(false); setEditLowonganId(null); }}>Batal</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {showForm && (
         <div className="card" style={{ marginBottom: 18 }}>

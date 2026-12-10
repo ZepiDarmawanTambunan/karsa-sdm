@@ -46,6 +46,10 @@ function KomponenKaryawanPanel({ karyawanId }: { karyawanId: number }) {
     try { await api.put(`/komponen-gaji/penugasan/${id}/status`, { aktif: false }); setCatatan("Penugasan dinonaktifkan."); load(); }
     catch (e) { setErr(errMsg(e)); }
   }
+  async function aktifkanPenugasan(id: number) {
+    try { await api.put(`/komponen-gaji/penugasan/${id}/status`, { aktif: true }); setCatatan("Penugasan diaktifkan kembali."); load(); }
+    catch (e) { setErr(errMsg(e)); }
+  }
   // Form EDIT definisi komponen (PUT /komponen-gaji/:id): semua
   // field definisi termasuk status aktif, validasi sama seperti
   // buat baru di server.
@@ -72,7 +76,7 @@ function KomponenKaryawanPanel({ karyawanId }: { karyawanId: number }) {
       {penugasan.length === 0 ? <div className="empty">Belum ada komponen yang ditugaskan (selain komponen bawaan sistem bila ada).</div> : (
         <div style={{ overflowX: "auto" }}><table>
           <thead><tr><th>Komponen</th><th>Jenis</th><th>Nilai</th><th>Override</th><th>Kena Pajak</th><th>Dasar BPJS</th><th>Status</th><th>Aksi</th></tr></thead>
-          <tbody>{penugasan.map((pg) => <tr key={pg.id}><td><b>{pg.komponen_nama}</b></td><td>{pg.jenis}</td><td>{pg.nilai_persen != null ? `${pg.nilai_persen}%` : pg.nilai_nominal != null ? rupiah(pg.nilai_nominal) : "—"}</td><td>{pg.nilai_persen_override != null ? `${pg.nilai_persen_override}%` : pg.nilai_nominal_override != null ? rupiah(pg.nilai_nominal_override) : "—"}</td><td>{pg.kena_pajak ? "Ya" : "Tidak"}</td><td>{pg.masuk_dasar_bpjs ? "Ya" : "Tidak"}</td><td><span className={`chip ${pg.aktif ? "aktif" : "nonaktif"}`}>{pg.aktif ? "Aktif" : "Nonaktif"}</span></td><td>{pg.aktif && <button className="btn small brick" type="button" onClick={() => nonaktifkanPenugasan(pg.id)}>Nonaktifkan</button>}</td></tr>)}</tbody>
+          <tbody>{penugasan.map((pg) => <tr key={pg.id}><td><b>{pg.komponen_nama}</b></td><td>{pg.jenis}</td><td>{pg.nilai_persen != null ? `${pg.nilai_persen}%` : pg.nilai_nominal != null ? rupiah(pg.nilai_nominal) : "—"}</td><td>{pg.nilai_persen_override != null ? `${pg.nilai_persen_override}%` : pg.nilai_nominal_override != null ? rupiah(pg.nilai_nominal_override) : "—"}</td><td>{pg.kena_pajak ? "Ya" : "Tidak"}</td><td>{pg.masuk_dasar_bpjs ? "Ya" : "Tidak"}</td><td><span className={`chip ${pg.aktif ? "aktif" : "nonaktif"}`}>{pg.aktif ? "Aktif" : "Nonaktif"}</span></td><td>{pg.aktif ? <button className="btn small brick" type="button" onClick={() => nonaktifkanPenugasan(pg.id)}>Nonaktifkan</button> : <button className="btn small olive" type="button" onClick={() => aktifkanPenugasan(pg.id)}>Aktifkan</button>}</td></tr>)}</tbody>
         </table></div>
       )}
       <form onSubmit={tugaskan}>
@@ -180,6 +184,35 @@ function KarierSpPanel({ karyawanId, bisaKelola }: { karyawanId: number; bisaKel
     try { await api.put(`/karyawan/${karyawanId}/sp/${s.id}/status`, { status }); setCatatan(`SP ${s.tingkat} -> ${status}.`); load(); }
     catch (e) { setErr(errMsg(e)); }
   }
+  // Form UBAH riwayat karier & SP (PUT tersedia di backend; dulu
+  // hanya bisa dibuat dari UI, tidak bisa dikoreksi).
+  const [editKarier, setEditKarier] = useState<RiwayatKarier | null>(null);
+  const [editSp, setEditSp] = useState<SuratPeringatan | null>(null);
+  async function simpanEditKarier(ev: React.FormEvent<HTMLFormElement>) {
+    ev.preventDefault();
+    if (!editKarier) return;
+    const fd = new FormData(ev.currentTarget);
+    try {
+      await api.put(`/karyawan/${karyawanId}/karier/${editKarier.id}`, {
+        tanggal_efektif: String(fd.get("tanggal_efektif") || ""), jenis: String(fd.get("jenis") || "LAINNYA"),
+        dari: String(fd.get("dari") || "") || undefined, ke: String(fd.get("ke") || "") || undefined,
+        keterangan: String(fd.get("keterangan") || "") || undefined,
+      });
+      setCatatan("Riwayat karier diperbarui."); setEditKarier(null); load();
+    } catch (e) { setErr(errMsg(e)); }
+  }
+  async function simpanEditSp(ev: React.FormEvent<HTMLFormElement>) {
+    ev.preventDefault();
+    if (!editSp) return;
+    const fd = new FormData(ev.currentTarget);
+    try {
+      await api.put(`/karyawan/${karyawanId}/sp/${editSp.id}`, {
+        tingkat: String(fd.get("tingkat") || "SP1"), tanggal: String(fd.get("tanggal") || ""),
+        alasan: String(fd.get("alasan") || ""), berlaku_sampai: String(fd.get("berlaku_sampai") || ""),
+      });
+      setCatatan("Surat peringatan diperbarui."); setEditSp(null); load();
+    } catch (e) { setErr(errMsg(e)); }
+  }
   return (
     <div style={{ marginTop: 22, borderTop: "3px solid #3B2314", paddingTop: 16 }}>
       <h3 style={{ marginTop: 0 }}>Riwayat Karier & Surat Peringatan</h3>
@@ -187,9 +220,21 @@ function KarierSpPanel({ karyawanId, bisaKelola }: { karyawanId: number; bisaKel
       {catatan && <div className="notice">✅ {catatan}</div>}
       {karier.length === 0 ? <div className="empty">Belum ada riwayat karier.</div> : (
         <div style={{ overflowX: "auto" }}><table>
-          <thead><tr><th>Tgl Efektif</th><th>Jenis</th><th>Dari</th><th>Ke</th><th>Keterangan</th></tr></thead>
-          <tbody>{karier.map((k) => <tr key={k.id}><td>{k.tanggal_efektif}</td><td><b>{k.jenis}</b></td><td>{k.dari || "—"}</td><td>{k.ke || "—"}</td><td>{k.keterangan || "—"}</td></tr>)}</tbody>
+          <thead><tr><th>Tgl Efektif</th><th>Jenis</th><th>Dari</th><th>Ke</th><th>Keterangan</th>{bisaKelola && <th>Aksi</th>}</tr></thead>
+          <tbody>{karier.map((k) => <tr key={k.id}><td>{k.tanggal_efektif}</td><td><b>{k.jenis}</b></td><td>{k.dari || "—"}</td><td>{k.ke || "—"}</td><td>{k.keterangan || "—"}</td>{bisaKelola && <td><button className="btn small ghost" type="button" onClick={() => setEditKarier(k)}>Ubah</button></td>}</tr>)}</tbody>
         </table></div>
+      )}
+      {bisaKelola && editKarier && (
+        <form onSubmit={simpanEditKarier} key={`karier-${editKarier.id}`}>
+          <div className="formgrid" style={{ marginTop: 10 }}>
+            <div><label>Tanggal Efektif</label><input type="date" name="tanggal_efektif" required defaultValue={editKarier.tanggal_efektif} /></div>
+            <div><label>Jenis</label><select name="jenis" defaultValue={editKarier.jenis}>{JENIS_KARIER.map((j) => <option key={j}>{j}</option>)}</select></div>
+            <div><label>Dari (snapshot teks)</label><input name="dari" defaultValue={editKarier.dari || ""} /></div>
+            <div><label>Ke (snapshot teks)</label><input name="ke" defaultValue={editKarier.ke || ""} /></div>
+            <div><label>Keterangan</label><input name="keterangan" defaultValue={editKarier.keterangan || ""} /></div>
+          </div>
+          <div className="rowflex" style={{ marginTop: 10 }}><button className="btn small" type="submit">Simpan Perubahan Karier</button><button className="btn small ghost" type="button" onClick={() => setEditKarier(null)}>Batal</button></div>
+        </form>
       )}
       {bisaKelola && (
         <form onSubmit={tambahKarier}>
@@ -207,8 +252,19 @@ function KarierSpPanel({ karyawanId, bisaKelola }: { karyawanId: number; bisaKel
       {sp.length === 0 ? <div className="empty">Tidak ada surat peringatan.</div> : (
         <div style={{ overflowX: "auto" }}><table>
           <thead><tr><th>Tingkat</th><th>Tanggal</th><th>Alasan</th><th>Berlaku Sampai</th><th>Status</th><th>Aksi</th></tr></thead>
-          <tbody>{sp.map((s) => <tr key={s.id}><td><b>{s.tingkat}</b></td><td>{s.tanggal}</td><td>{s.alasan}</td><td>{s.berlaku_sampai}</td><td><span className={`chip ${s.status_tampil === "BERLAKU" ? "menunggu" : "nonaktif"}`}>{s.status_tampil}</span></td><td>{bisaKelola && s.status === "AKTIF" && <div className="rowflex"><button className="btn small brick" type="button" onClick={() => ubahStatusSp(s, "DICABUT")}>Cabut</button><button className="btn small ghost" type="button" onClick={() => ubahStatusSp(s, "DIARSIPKAN")}>Arsipkan</button></div>}</td></tr>)}</tbody>
+          <tbody>{sp.map((s) => <tr key={s.id}><td><b>{s.tingkat}</b></td><td>{s.tanggal}</td><td>{s.alasan}</td><td>{s.berlaku_sampai}</td><td><span className={`chip ${s.status_tampil === "BERLAKU" ? "menunggu" : "nonaktif"}`}>{s.status_tampil}</span></td><td>{bisaKelola && <div className="rowflex"><button className="btn small ghost" type="button" onClick={() => setEditSp(s)}>Ubah</button>{s.status === "AKTIF" && <><button className="btn small brick" type="button" onClick={() => ubahStatusSp(s, "DICABUT")}>Cabut</button><button className="btn small ghost" type="button" onClick={() => ubahStatusSp(s, "DIARSIPKAN")}>Arsipkan</button></>}</div>}</td></tr>)}</tbody>
         </table></div>
+      )}
+      {bisaKelola && editSp && (
+        <form onSubmit={simpanEditSp} key={`sp-${editSp.id}`}>
+          <div className="formgrid" style={{ marginTop: 10 }}>
+            <div><label>Tingkat</label><select name="tingkat" defaultValue={editSp.tingkat}><option>SP1</option><option>SP2</option><option>SP3</option></select></div>
+            <div><label>Tanggal</label><input type="date" name="tanggal" required defaultValue={editSp.tanggal} /></div>
+            <div><label>Berlaku Sampai</label><input type="date" name="berlaku_sampai" required defaultValue={editSp.berlaku_sampai} /></div>
+            <div><label>Alasan</label><input name="alasan" required defaultValue={editSp.alasan} /></div>
+          </div>
+          <div className="rowflex" style={{ marginTop: 10 }}><button className="btn small mustard" type="submit">Simpan Perubahan SP</button><button className="btn small ghost" type="button" onClick={() => setEditSp(null)}>Batal</button></div>
+        </form>
       )}
       {bisaKelola && (
         <form onSubmit={tambahSp}>

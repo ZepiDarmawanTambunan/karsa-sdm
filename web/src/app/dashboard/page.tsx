@@ -88,8 +88,8 @@ export default function DashboardPage() {
 
           <div className="grid two">
             <div className="card">
-              <h2 style={{ marginTop: 0 }}>Persetujuan Menunggu</h2>
-              {asList(data.persetujuan_menunggu).length === 0 ? <div className="empty">Tidak ada pengajuan menunggu. 🎉</div> :
+              <h2 style={{ marginTop: 0 }}>Persetujuan Cuti Menunggu</h2>
+              {asList(data.persetujuan_menunggu).length === 0 ? <div className="empty">Tidak ada pengajuan cuti menunggu. 🎉</div> :
                 data.persetujuan_menunggu.map((c) => (
                   <div key={c.id} style={{ borderBottom: "1.5px solid rgba(59,35,20,.18)", padding: "10px 0" }}>
                     <b>{c.karyawan_nama || `Karyawan #${c.karyawan_id}`}</b> — {c.jenis}
