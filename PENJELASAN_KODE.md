@@ -1216,3 +1216,132 @@ lightbox — bukan `<img src>` langsung.
   **🗺️ Peta** (Google Maps dari koordinat snapshot) di sel Lokasi.
   Filter & linimasa yang ada tidak berubah; pola jam kerja &
   roster tetap seperti sebelumnya.
+
+## 19. Aturan lembur & rekap absensi (migrasi 024)
+
+### A. Migrasi 024 (dua dialek, eksplisit)
+
+- Tabel baru `perintah_lembur`: `karyawan_id`, `tanggal`,
+  `jam_mulai_rencana`, `jam_selesai_rencana`, `tugas`,
+  `dibuat_oleh_id` (nullable) + `dibuat_oleh_nama` (snapshot teks —
+  riwayat tidak bergantung pada akun pembuat), `status`
+  (AKTIF/TERPAKAI/DIBATALKAN), `dibuat_pada`, `diubah_pada`.
+- `lembur` bertambah: `perintah_id` (nullable),
+  `realisasi_mulai`/`realisasi_selesai` (nullable),
+  `durasi_rencana_menit`, `durasi_realisasi_menit`,
+  `durasi_dibayar_menit` (nullable INT — baris lama NULL, respons
+  API menampilkannya sebagai null).
+- `hari_libur.lembur_berlaku` BOOLEAN bawaan true.
+- `absensi.jadwal_toleransi_snapshot` INT nullable: toleransi
+  (menit) pola/roster yang berlaku saat baris dibuat, diisi oleh
+  `checkin` & `masuk_online` sejak migrasi ini. Baris lama NULL —
+  konsumennya (rekap) memperlakukannya sebagai 0 (lihat §19F).
+
+### B. Parameter kebijakan lembur (`services/parameter.rs`)
+
+`KonteksLembur` kini juga membaca `lembur.mode` (teks),
+`lembur.minimum_menit`, `lembur.pembulatan_menit` (dijaga ≥ 1),
+`lembur.batas_hari_pengajuan` — semuanya dari versi parameter yang
+berlaku pada **tanggal lembur**, dengan fallback aman bila kunci
+belum terseed (PENGAJUAN/0/1/0). PUT parameter pada umumnya
+menolak nilai non-numerik; `lembur.mode` dikecualikan secara
+eksplisit di `handlers/parameter.rs::update_mode_lembur` (validasi
+enum PERINTAH/PENGAJUAN/HIBRIDA, alasan wajib, audit log) karena
+nilainya teks.
+
+### C. Perintah lembur (`handlers/perintah.rs`, `repositories/perintah_lembur.rs`)
+
+- Buat: Admin HR, Manajer, atau akun yang adalah atasan langsung
+  karyawan tujuan (selain itu 403). Karyawan Nonaktif → 400.
+  Durasi rencana perintah ikut diperiksa ke batas jam (§19E).
+- Daftar: Karyawan hanya melihat perintah untuk dirinya; peran
+  lain dapat memfilter `karyawan_id` & `status`.
+- Batal: `PUT /perintah-lembur/:id/status` hanya menerima
+  `Dibatalkan`, hanya dari status AKTIF, oleh pembuat/atasan/HR.
+  Tidak ada penghapusan — sesuai prinsip arsip-bukan-hapus.
+- Penautan dari pengajuan (`handlers/lembur.rs::create`):
+  - **PERINTAH**: `perintah_id` diberikan → divalidasi (milik
+    karyawan, tanggal sama, status AKTIF). Tidak diberikan →
+    dicari perintah AKTIF pertama untuk karyawan & tanggal itu;
+    tidak ada → 400 "tidak ada perintah lembur (SPL) aktif…".
+  - **HIBRIDA**: opsional; bila diberikan divalidasi sama.
+  - **PENGAJUAN**: `perintah_id` diabaikan (disimpan NULL).
+- Perintah berstatus **TERPAKAI** saat pengajuan penautnya mencapai
+  status final apa pun (Disetujui/Ditolak/Dibatalkan) —
+  `selesaikan_perintah` dipanggil dari `update_status` final.
+
+### D. Realisasi & durasi dibayar (`services/lembur.rs`)
+
+Fungsi murni `durasi_dibayar_menit(rencana, realisasi, minimum,
+pembulatan)`: basis = realisasi bila ada, selain itu rencana;
+basis dibatasi rencana (`min`); basis < minimum → 0; lalu
+dibulatkan ke bawah ke kelipatan pembulatan. `total_jam`,
+`total_upah`, dan segmen snapshot selalu dihitung dari durasi
+dibayar (`hitung_ulang_durasi` di handler), sehingga yang masuk
+payroll adalah durasi dibayar. Realisasi diisi lewat
+`PUT /lembur/:id/realisasi` oleh pemilik pengajuan (akun tertaut)
+atau atasan langsungnya, hanya selama status masih menunggu;
+persetujuan final (termasuk jalur `jam_realisasi` lama untuk hari
+libur — diperlakukan sebagai penimpa durasi realisasi)
+menghitung ulang dari realisasi terakhir sebelum snapshot upah
+dikunci. Rencana/realisasi yang melintasi tengah malam dihitung
+dengan aturan +24 jam yang sama seperti durasi rencana.
+
+### E. Batas jam & batas pengajuan (`handlers/lembur.rs::cek_batas_jam`)
+
+Saat pengajuan dibuat (dan perintah dibuat): jumlah
+`durasi_dibayar_menit` baris lembur karyawan pada tanggal itu
+dengan status menunggu/disertujui + durasi baru > maks per hari
+→ 400; akumulasi Senin–Minggu tanggal lembur > maks per minggu
+→ 400. **Penegakan hanya untuk jenis HARI_KERJA**: PP 35/2021
+Pasal 26 ayat (1) membatasi lembur "pada hari kerja" dan ayat (2)
+mengecualikan hari istirahat mingguan/libur resmi; pola
+Kepmenaker HARI_LIBUR memang berjalan 9–11 jam. Karena alasan yang
+sama, kolom `peringatan` pada respons lembur (dihitung saat
+dibaca untuk baris menunggu) kini hanya menjumlahkan baris
+HARI_KERJA. Batas hari pengajuan: `lembur.batas_hari_pengajuan`
+> 0 dan tanggal lembur < hari ini − N → 400. Flag hari libur:
+tanggal yang cocok dengan hari libur **aktif** berflag
+`lembur_berlaku = false` → 400 di semua mode (diperiksa sebelum
+penautan perintah).
+
+### F. Rekap absensi periode (`services/rekap_absensi.rs`, `handlers/absensi.rs`)
+
+`GET /absensi/rekap-periode?dari&sampai` (wajib keduanya, format
+tanggal sah, sampai ≥ dari, rentang ≤ 366 hari). Pengelompokan
+murni ada di `services/rekap_absensi.rs::susun` (teruji unit):
+per karyawan terhitung hadir/terlambat/alpa/izin/dinas + hari
+tercatat; hasil diurutkan total menit terlambat menurun.
+**Menit terlambat per baris** = `jam_masuk` − (jam mulai pada
+`jadwal_masuk_snapshot` + toleransi), hanya untuk baris berstatus
+Terlambat dengan jam masuk & snapshot jadwal; toleransi dibaca
+dari `jadwal_toleransi_snapshot` pada baris itu sendiri, dan
+**baris lama (pra-024) yang snapshot toleransinya NULL dihitung
+dengan toleransi 0** — persisnya: bukan toleransi pola saat ini,
+karena pola dapat berubah sesudah baris dibuat. Untuk Admin
+HR/Manajer, karyawan Nonaktif dikeluarkan dari hasil; peran
+Karyawan hanya menerima baris karyawan yang tertaut ke akunnya.
+Ekspor CSV memakai himpunan yang sama, satu baris per karyawan,
+rincian tanggal digabung "; ". Endpoint rekap mingguan lama tidak
+diubah.
+
+### G. Frontend
+
+- `web/src/app/lembur/page.tsx`: kartu **Perintah Lembur (SPL)**
+  (daftar + buat/batalkan untuk Admin HR/Manajer, mode kebijakan
+  ditampilkan), pemilih perintah tertaut pada form pengajuan
+  (difilter karyawan & tanggal; wajib di mode PERINTAH), kolom
+  realisasi opsional pada form, rincian durasi
+  rencana/realisasi/dibayar di tabel, dan editor realisasi inline
+  pada baris menunggu untuk pemilik/atasan.
+- `web/src/app/kalender/page.tsx`: kolom **Lembur** (Berlaku/Tidak
+  berlaku) + tombol ubah flag untuk Admin HR/Manajer.
+- `web/src/app/parameter/page.tsx`: modal ubah untuk
+  `lembur.mode` memakai pemilih tiga mode; parameter numerik baru
+  tampil data-driven seperti parameter lain (label, satuan,
+  penanda KEBIJAKAN dari seed).
+- `web/src/app/rekap-absensi/page.tsx` (baru, menu "Rekap Absensi"
+  di bawah Absensi): pemilih periode bawaan bulan berjalan, tabel
+  per karyawan dengan chip Telat ×N / Alpa ×N, total telat format
+  "1 jam 5 menit"/"45 menit", baris ter-expand memuat rincian
+  tanggal telat (dengan menit) & tanggal alpa, tombol ekspor CSV.

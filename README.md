@@ -483,6 +483,129 @@ PANDUAN_TESTING_LOKAL.md §16.
   menolak grant CDP, jadi izin ditanam lewat preferensi profil
   uji; di perangkat nyata izin diminta browser seperti biasa.
 
+## Aturan Lembur & Rekap Absensi (ronde 2026-12-10, migrasi 024)
+
+Detail teknis: PENJELASAN_KODE.md §19. Skenario uji manual:
+PANDUAN_TESTING_LOKAL.md §17.
+
+- **Mode kebijakan lembur** (parameter berversi `lembur.mode`,
+  kelompok Lembur, jenis KEBIJAKAN): **PENGAJUAN** (bawaan —
+  perilaku lama, pengajuan karyawan), **PERINTAH** (pengajuan
+  wajib menautkan perintah lembur/SPL aktif untuk karyawan &
+  tanggal yang sama; tanpa perintah → 400 "tidak ada perintah
+  lembur (SPL)…"), **HIBRIDA** (perintah opsional, divalidasi bila
+  ditautkan). Dasar: PP 35/2021 Pasal 28 — lembur atas perintah
+  pengusaha & persetujuan pekerja; mode adalah pilihan alur
+  perusahaan.
+- **Perintah Lembur (SPL digital)**: tabel `perintah_lembur`
+  (karyawan, tanggal, jam rencana, tugas, pembuat + snapshot nama,
+  status AKTIF/TERPAKAI/DIBATALKAN). Dibuat oleh Admin HR, Manajer,
+  atau atasan langsung karyawan; dibatalkan lewat perubahan status
+  (bukan hapus). Perintah menjadi **TERPAKAI** saat pengajuan yang
+  menautkannya mencapai status final (Disetujui/Ditolak/Dibatalkan).
+  Endpoint: `GET/POST /perintah-lembur`,
+  `PUT /perintah-lembur/:id/status`.
+- **Realisasi & durasi dibayar**: kolom `realisasi_mulai/selesai`
+  pada lembur (diisi pemilik pengajuan atau atasan langsungnya
+  lewat `PUT /lembur/:id/realisasi` selama pengajuan masih
+  menunggu, atau langsung saat pengajuan dibuat). Aturan bayar:
+  `dibayar = min(realisasi bila ada, rencana)` → di bawah
+  `lembur.minimum_menit` (bawaan 0) menjadi 0 → dibulatkan ke
+  bawah ke kelipatan `lembur.pembulatan_menit` (bawaan 1).
+  `durasi_rencana_menit`, `durasi_realisasi_menit`,
+  `durasi_dibayar_menit` tersimpan di baris lembur; hitungan upah
+  snapshot (segmen Kepmenaker) & integrasi payroll memakai durasi
+  dibayar. Persetujuan final menghitung ulang dari realisasi
+  terakhir.
+- **Batas jam ditegakkan saat pengajuan/perintah dibuat**: total
+  durasi dibayar hari itu (status menunggu + disetujui) + durasi
+  baru melebihi `lembur.maks_jam_hari` (bawaan 4, PP 35/2021
+  Pasal 26) → 400; mingguan (Senin–Minggu) melebihi
+  `lembur.maks_jam_minggu` (bawaan 18) → 400. Pesan error menyebut
+  batasnya. **Catatan ruang lingkup:** Pasal 26 ayat (1) sendiri
+  mengecualikan hari istirahat/libur resmi dari batas ini, jadi
+  penegakan hanya berlaku untuk lembur jenis HARI_KERJA (pola
+  HARI_LIBUR Kepmenaker berjalan 9–11 jam); untuk baris menunggu,
+  peringatan persetujuan kini juga hanya menghitung HARI_KERJA.
+- **Flag hari libur**: `hari_libur.lembur_berlaku` (bawaan true).
+  Tanggal lembur yang merupakan hari libur aktif dengan flag false
+  → 400 di semua mode ("…ditetapkan perusahaan sebagai bukan hari
+  lembur"). Admin HR/Manajer mengubahnya dari halaman Kalender
+  (kolom Lembur) atau `PUT /kalender/libur/:id/lembur-berlaku`.
+- **Batas hari pengajuan** `lembur.batas_hari_pengajuan` (bawaan
+  0 = tanpa batas): tanggal lembur yang sudah lewat lebih dari N
+  hari dari hari ini → 400.
+- **Seed contoh ronde ini**: 1 perintah lembur AKTIF untuk **Dewi
+  Lestari** pada tanggal dekat (hari seed + 3, dibuat atas nama
+  manajer/Budi) dan 1 hari libur contoh dengan
+  `lembur_berlaku = false`: **Cuti Bersama Hari Raya Natal
+  2026-12-24** — keduanya contoh yang dapat diubah/dibatalkan dari
+  UI (flag libur diterapkan satu kali oleh seed; perubahan Admin
+  HR sesudahnya tidak ditimpa).
+- **Rekap Absensi periode**: `GET /absensi/rekap-periode?dari=&sampai=`
+  (rentang maks 366 hari) per karyawan: jumlah hadir/terlambat/
+  alpa/izin/dinas, **total menit terlambat + rincian tanggal &
+  menitnya**, daftar tanggal alpa; terurut menit terlambat
+  terbesar dulu. Menit terlambat = jam masuk aktual − (jam mulai
+  snapshot jadwal + **toleransi snapshot** `jadwal_toleransi_snapshot`
+  yang kini disimpan di baris absensi sejak migrasi 024; baris
+  lama tanpa snapshot toleransi dihitung toleransi 0). Peran
+  Karyawan hanya menerima barisnya sendiri. Ekspor CSV:
+  `GET /absensi/rekap-periode/ekspor` (tanggal digabung "; ").
+  Halaman web **Rekap Absensi** (menu di bawah Absensi): pemilih
+  periode (bawaan bulan berjalan), baris dapat diperluas, format
+  durasi "1 jam 5 menit"/"45 menit". Rekap mingguan lama
+  (`GET /absensi/rekap`) tidak berubah.
+
+## Verifikasi ronde aturan lembur & rekap absensi (2026-12-10, migrasi 024)
+
+- **cargo test SQLite: 39/39 unit + 46/46 integrasi hijau** (42
+  integrasi lama tetap hijau + 4 baru:
+  `aturan_lembur_mode_perintah_dan_spl`,
+  `aturan_lembur_realisasi_minimum_pembulatan`,
+  `aturan_lembur_batas_jam_libur_dan_pengajuan`,
+  `rekap_absensi_periode_telat_dan_alpa` — mencakup mode PERINTAH
+  tanpa perintah 400 & dengan perintah lolos lalu TERPAKAI setelah
+  final, taut otomatis perintah contoh Dewi, realisasi 2 jam dari
+  rencana 3 jam dibayar 120 menit/Rp175.000, realisasi 4 jam
+  dibatasi 180 menit/Rp275.000, pembulatan 30: 74→60 menit,
+  minimum 30: 20→0 menit, batas harian 4 jam & mingguan 18 jam
+  400, lembur libur 9 jam tetap lolos, flag Natal 400 lalu lolos
+  setelah flag diubah, batas pengajuan 3 hari: 5 hari lalu 400,
+  rekap persis 2× telat (15+45=60 menit) + 2 alpa bertanggal tepat,
+  CSV ekspor, peran Karyawan hanya barisnya sendiri, rekap
+  mingguan lama utuh).
+- **cargo test MySQL 8.0.44: 39/39 unit + 46/46 integrasi hijau**
+  (suite yang sama; biner integrasi 2.397 detik di VM ini —
+  lambat karena fsync DDL/seed per test; selama run, durability
+  InnoDB sempat dilonggarkan di level GLOBAL server uji lalu
+  dikembalikan ke bawaan).
+- **Migrasi 024 teruji dua arah:** dari DB kosong (001→024 kedua
+  dialek, lewat seluruh suite) dan **upgrade DB berpenduduk**:
+  karsa_db (023: 16 karyawan, 105 absensi, 3 pengguna, 2 lembur)
+  naik ke 024 — data lama utuh (karyawan/absensi/pengguna sama;
+  2 baris lembur lama durasi barunya NULL; 105 absensi lama
+  snapshot toleransinya NULL = dihitung 0 oleh rekap), parameter
+  kebijakan baru terseed, 1 perintah contoh Dewi AKTIF, flag
+  2026-12-24 = false.
+- **E2E curl di MySQL: 24/24 PASS** — parameter bawaan, mode
+  PERINTAH (tanpa SPL 400 → buat SPL → tertaut → realisasi 2 jam
+  Rp175.000 → final → TERPAKAI), flag Natal (400 → ubah flag →
+  pengajuan tertaut diterima), rekap periode (Rani 27 menit,
+  urutan menurun, Karyawan hanya baris sendiri, CSV, rentang
+  terbalik 400).
+- **Uji browser lokal: 20/20 PASS, 0 error konsol aplikasi** —
+  login Admin, kartu Perintah Lembur + perintah contoh Dewi
+  AKTIF, pengajuan E2E tertaut "SPL #" dengan "Dibayar 120 mnt",
+  perintah TERPAKAI, kolom Lembur di Kalender + label baris
+  2026-12-24, halaman Rekap Absensi (Rani "27 menit", chip
+  Telat ×1, expand rincian tanggal telat, tombol ekspor CSV).
+  Frontend `npm run build` lolos (rute baru `/rekap-absensi`).
+- **Keputusan ruang lingkup yang disengaja:** batas jam Pasal 26
+  hanya ditegakkan untuk lembur HARI_KERJA (ayat (2)
+  mengecualikan hari istirahat/libur resmi; pola Kepmenaker
+  HARI_LIBUR 9–11 jam) — terdokumentasi di PENJELASAN_KODE §19E.
+
 ## Verifikasi ronde pelengkapan + perluasan (2026-12-09, migrasi 013–022)
 
 - **cargo test SQLite: 36/36 unit + 39/39 integrasi hijau**

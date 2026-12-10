@@ -331,6 +331,51 @@ ada pendaftaran mandiri.
    — foto hanya hidup di baris absensi dan endpoint fotonya;
    karyawan lain yang mencoba membuka URL foto mendapat 403.
 
+### 17. Aturan lembur & rekap absensi (migrasi 024)
+
+1. Menu **Lembur** → kartu **Perintah Lembur (SPL)**: ada 1
+   perintah contoh AKTIF untuk Dewi Lestari (dibuat Budi/manajer).
+   Login Admin HR → **+ Buat Perintah** untuk karyawan lain,
+   tanggal besok, 17:00–20:00, isi tugas → perintah tampil
+   berstatus AKTIF. Tombol **Batalkan** mengubahnya menjadi
+   DIBATALKAN (tidak terhapus).
+2. Parameter → kelompok **Lembur** → `lembur.mode` ubah ke
+   **PERINTAH** (pemilih tiga mode; isi alasan). Kembali ke
+   Lembur → ajukan lembur untuk karyawan **tanpa** perintah pada
+   tanggal itu → ditolak 400 "tidak ada perintah lembur (SPL)…".
+   Ajukan untuk karyawan & tanggal yang punya perintah (pemilih
+   SPL terisi) → diterima; setujui sampai final → perintah
+   berstatus **TERPAKAI**. Kembalikan mode ke PENGAJUAN bila
+   selesai menguji.
+3. Realisasi: buat pengajuan rencana 3 jam (17:00–20:00). Login
+   sebagai pemilik pengajuan (atau atasannya) → pada baris yang
+   masih menunggu, isi realisasi 17:00–19:00 → **Simpan
+   Realisasi** → rincian durasi menunjukkan "Dibayar 120 mnt" dan
+   total upah berubah mengikuti 2 jam. Setujui final → upah tidak
+   berubah lagi.
+4. Parameter lembur lain: set `lembur.pembulatan_menit` = 30 →
+   pengajuan 74 menit dibayar 60 menit. Set
+   `lembur.minimum_menit` = 30 → pengajuan 20 menit dibayar 0
+   (upah Rp0). Set `lembur.batas_hari_pengajuan` = 3 → pengajuan
+   untuk 5 hari lalu ditolak 400. Kembalikan semuanya sesudahnya.
+5. Batas jam: ajukan lembur hari kerja 3 jam untuk satu karyawan,
+   lalu ajukan 2 jam lagi di tanggal yang sama → ditolak 400
+   "melebihi batas per hari (4 jam…)". Lembur hari libur 9 jam
+   tetap diterima (batas Pasal 26 hanya untuk hari kerja).
+6. Menu **Kalender**: baris **Cuti Bersama Hari Raya Natal
+   2026-12-24** berlabel Lembur **Tidak berlaku** (contoh seed).
+   Ajukan lembur hari libur pada 2026-12-24 → ditolak 400
+   "bukan hari lembur". Klik **Jadikan Hari Lembur** → pengajuan
+   yang sama diterima.
+7. Menu **Rekap Absensi**: periode bawaan bulan berjalan. Baris
+   karyawan dengan keterlambatan menampilkan chip **Telat ×N**
+   dan total seperti "1 jam 5 menit" / "45 menit". Klik tombol
+   ▸ di kiri baris → rincian tanggal telat (dengan menitnya) dan
+   tanggal alpa tampil. Ubah periode → angka mengikuti. Tombol
+   **Ekspor CSV** mengunduh berkas yang isinya sama.
+8. Login sebagai karyawan (karyawan@karsa.id) → menu Rekap
+   Absensi hanya menampilkan baris Dewi Lestari sendiri.
+
 ## Menjalankan test otomatis (opsional)
 
 ```bash
