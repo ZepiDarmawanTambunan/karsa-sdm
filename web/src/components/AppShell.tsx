@@ -9,6 +9,7 @@ const NAV = [
   { href: "/dashboard", label: "Dashboard", ico: "🏠" },
   { href: "/karyawan", label: "Karyawan", ico: "👥" },
   { href: "/absensi", label: "Absensi", ico: "🕐" },
+  { href: "/rekap-absensi", label: "Rekap Absensi", ico: "📋" },
   { href: "/cuti", label: "Cuti & Izin", ico: "🌴" },
   { href: "/lembur", label: "Lembur", ico: "🌙" },
   { href: "/perjalanan", label: "Perjalanan Dinas", ico: "🧳" },

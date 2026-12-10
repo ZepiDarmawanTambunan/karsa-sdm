@@ -330,9 +330,31 @@ export interface Lembur {
   status: string; status_label: string; total_jam: number; upah_sejam: number; dasar_upah: number; total_upah: number;
   pola?: string | null; masuk_payroll: boolean; payroll_id?: number | null;
   segmen: LemburSegmen[]; dibuat_pada: string; peringatan?: string | null;
+  // Aturan lembur (migrasi 024).
+  perintah_id?: number | null;
+  realisasi_mulai?: string | null; realisasi_selesai?: string | null;
+  durasi_rencana_menit?: number | null; durasi_realisasi_menit?: number | null;
+  durasi_dibayar_menit?: number | null;
+}
+/** Perintah lembur / SPL digital (migrasi 024). */
+export interface PerintahLembur {
+  id: number; karyawan_id: number; karyawan_nama: string; divisi: string;
+  tanggal: string; jam_mulai_rencana: string; jam_selesai_rencana: string;
+  tugas: string; dibuat_oleh_id?: number | null; dibuat_oleh_nama?: string | null;
+  status: string; dibuat_pada: string;
+}
+/** Satu baris rekap absensi periode (migrasi 024). */
+export interface RekapPeriodeItem {
+  karyawan_id: number; nama: string; divisi: string;
+  jumlah_hadir: number; jumlah_terlambat: number; total_menit_terlambat: number;
+  terlambat_rincian: { tanggal: string; menit: number }[];
+  jumlah_alpa: number; tanggal_alpa: string[];
+  jumlah_izin: number; jumlah_dinas: number; jumlah_hari_tercatat: number;
 }
 export interface HariLibur {
   id: number; tanggal: string; nama: string; jenis: string; sumber?: string | null; aktif: boolean; dibuat_pada?: string;
+  // Migrasi 024: false = perusahaan menetapkan hari ini BUKAN hari lembur.
+  lembur_berlaku: boolean;
 }
 export interface JenisCuti {
   id: number; kode: string; nama: string; kuota_hari?: number | null; satuan_kuota: string;

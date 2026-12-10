@@ -36,6 +36,15 @@ export default function KalenderPage() {
     try { await api.put(`/kalender/libur/${h.id}/status`, { aktif: false }); setNotice("Hari libur dinonaktifkan."); load(); }
     catch (err) { setError(errMsg(err)); }
   }
+  async function toggleLembur(h: HariLibur) {
+    const baru = !h.lembur_berlaku;
+    if (!baru && !window.confirm(`Tetapkan "${h.nama}" (${h.tanggal}) sebagai BUKAN hari lembur? Pengajuan lembur pada tanggal ini akan ditolak.`)) return;
+    try {
+      await api.put(`/kalender/libur/${h.id}/lembur-berlaku`, { lembur_berlaku: baru });
+      setNotice(baru ? `Lembur berlaku pada "${h.nama}".` : `"${h.nama}" ditetapkan bukan hari lembur.`);
+      load();
+    } catch (err) { setError(errMsg(err)); }
+  }
 
   return (
     <AppShell>
@@ -72,8 +81,8 @@ export default function KalenderPage() {
               <div key={bulan} style={{ marginBottom: 16 }}>
                 <h3 style={{ margin: "10px 0 6px" }}>{bulan} {tahun}</h3>
                 <div style={{ overflowX: "auto" }}><table>
-                  <thead><tr><th>Tanggal</th><th>Nama</th><th>Jenis</th><th>Status</th>{bisaKelola && <th>Aksi</th>}</tr></thead>
-                  <tbody>{rows.map((h) => <tr key={h.id}><td>{h.tanggal}</td><td><b>{h.nama}</b></td><td>{h.jenis}</td><td><span className={`chip ${h.aktif ? "aktif" : "nonaktif"}`}>{h.aktif ? "Aktif" : "Nonaktif"}</span></td>{bisaKelola && <td>{h.aktif && <button className="btn small brick" onClick={() => nonaktifkan(h)}>Nonaktifkan</button>}</td>}</tr>)}</tbody>
+                  <thead><tr><th>Tanggal</th><th>Nama</th><th>Jenis</th><th>Status</th><th>Lembur</th>{bisaKelola && <th>Aksi</th>}</tr></thead>
+                  <tbody>{rows.map((h) => <tr key={h.id}><td>{h.tanggal}</td><td><b>{h.nama}</b></td><td>{h.jenis}</td><td><span className={`chip ${h.aktif ? "aktif" : "nonaktif"}`}>{h.aktif ? "Aktif" : "Nonaktif"}</span></td><td>{h.lembur_berlaku ? <span className="chip disetujui">Berlaku</span> : <span className="chip ditolak">Tidak berlaku</span>}</td>{bisaKelola && <td><div className="rowflex">{h.aktif && <button className="btn small olive" onClick={() => toggleLembur(h)}>{h.lembur_berlaku ? "Jadikan Bukan Hari Lembur" : "Jadikan Hari Lembur"}</button>}{h.aktif && <button className="btn small brick" onClick={() => nonaktifkan(h)}>Nonaktifkan</button>}</div></td>}</tr>)}</tbody>
                 </table></div>
               </div>
             );

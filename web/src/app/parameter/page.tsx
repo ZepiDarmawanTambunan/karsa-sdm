@@ -275,7 +275,15 @@ export default function ParameterPage() {
           <h2 style={{ marginTop: 0 }}>Ubah Parameter — {edit.label}</h2>
           <p style={{ fontSize: 13 }}>Kunci: <b>{edit.kunci}</b> • Satuan: {edit.satuan}{edit.nilai_regulasi ? ` • Regulasi: ${edit.nilai_regulasi} ${edit.satuan}` : ""}{edit.min_sah != null || edit.maks_sah != null ? ` • Rentang sah: ${edit.min_sah ?? "—"} s/d ${edit.maks_sah ?? "—"}` : ""}</p>
           <form onSubmit={simpan}><div className="formgrid">
-            <div><label>Nilai Baru</label><input required value={form.nilai} onChange={(e) => setForm({ ...form, nilai: e.target.value })} /></div>
+            <div><label>Nilai Baru</label>{edit.kunci === "lembur.mode" ? (
+              <select required value={form.nilai} onChange={(e) => setForm({ ...form, nilai: e.target.value })}>
+                <option value="PERINTAH">PERINTAH — wajib perintah lembur (SPL)</option>
+                <option value="PENGAJUAN">PENGAJUAN — pengajuan karyawan</option>
+                <option value="HIBRIDA">HIBRIDA — perintah opsional</option>
+              </select>
+            ) : (
+              <input required value={form.nilai} onChange={(e) => setForm({ ...form, nilai: e.target.value })} />
+            )}</div>
             <div><label>Berlaku Mulai</label><input type="date" value={form.berlaku_mulai} onChange={(e) => setForm({ ...form, berlaku_mulai: e.target.value })} /></div>
             <div className="full"><label>Alasan (wajib)</label><textarea rows={3} required value={form.alasan} onChange={(e) => setForm({ ...form, alasan: e.target.value })} /></div>
           </div>
