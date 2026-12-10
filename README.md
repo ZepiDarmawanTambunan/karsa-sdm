@@ -156,7 +156,10 @@ KARSA_TEST_MYSQL_BASE='mysql://karsa:<password>@127.0.0.1:3306' \
   DOC/DOCX), maks **5 MB** (413), tipe asing/palsu **415**, disimpan
   dengan nama UUID di folder env `UPLOAD_DIR` (ter-gitignore; volume
   compose `uploads-data`). Dokumen **diarsipkan, bukan dihapus**
-  (`DELETE /dokumen/:id`, Admin HR; bisa dipulihkan). Aturan standar:
+  (`DELETE /dokumen/:id`, Admin HR; bisa dipulihkan — panel dokumen
+  menampilkan seksi "Dokumen Terarsip" khusus Admin HR dengan
+  tombol Pulihkan; daftar API mendukung `?termasuk_arsip=true`
+  khusus Admin HR). Aturan standar:
   **cuti Sakit > 1 hari tidak bisa disetujui sebelum ada lampiran**
   Surat Dokter/Bukti Lainnya. Detail: PENJELASAN_KODE.md §13.
 - **Validator di SETIAP method + error tuntas.** Semua `:id` di path
@@ -309,12 +312,18 @@ Detail teknis: PENJELASAN_KODE.md §16. Skenario uji: PANDUAN_TESTING_LOKAL.md.
   kategori "Bukti Klaim"). Klaim Disetujui final & belum masuk
   payroll otomatis masuk generate payroll bulan tanggal klaim
   sebagai penghasilan **non-kena-pajak** (satu baris rincian per
-  klaim, ter-flag `masuk_payroll`, idempoten). Kasbon: sisa =
+  klaim, ter-flag `masuk_payroll`, idempoten). Bila payroll bulan
+  tanggal klaim SUDAH digenerate sebelum klaim disetujui, jalankan
+  generate ulang untuk bulan itu: baris yang masih "Proses"
+  dihitung ulang dan klaim masuk (baris "Terbayar" tidak berubah).
+  Kasbon: sisa =
   nominal − pembayaran tercatat (`kasbon_pembayaran` unik per
   payroll); generate memotong `min(cicilan, sisa)` sebagai potongan
   non-pajak bersnapshot; status menjadi LUNAS saat sisa 0; payroll
-  yang di-generate ulang tidak menggandakan (baris payroll per
-  periode tetap unik per karyawan). Halaman `/klaim` dua tab.
+  yang di-generate ulang tidak menggandakan — baris "Proses"
+  dihitung ulang dari sisa terkini (pembayaran lama baris itu
+  diganti, bukan ditambah) dan baris payroll per periode tetap
+  unik per karyawan. Halaman `/klaim` dua tab.
 - **Audit log (migrasi 017).** Tabel `audit_log` ditulis dari
   lapisan service/handler untuk aksi penting (parameter, karyawan,
   akun, payroll, keputusan persetujuan, komponen, kontrak, klaim,

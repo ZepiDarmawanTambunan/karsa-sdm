@@ -119,7 +119,8 @@ padanan di kedua dialek. Runner bersifat idempotent.
   Admin HR/Manajer mengubahnya nyata di DB; `GET /cuti/export` mengunduh CSV
   (rute export didaftarkan sebelum `:id` agar tidak tertelan parameter).
 - **Payroll** — `POST /payroll/generate {periode}` membuat payroll semua karyawan
-  Aktif yang belum punya baris pada periode itu (generate ulang tidak duplikat).
+  Aktif pada periode itu; generate ulang menghitung ulang baris yang masih
+  "Proses" (baris "Terbayar" final, tidak diubah) — lihat §Payroll resmi.
   Rumus (di `services/payroll.rs`, **perhitungan contoh yang terdokumentasi**,
   bukan aturan pajak resmi):
   tunjangan = 10% × gaji pokok; BPJS Kesehatan = 1% × gaji pokok;
@@ -806,9 +807,23 @@ berversi eksplisit per dialek (MySQL + SQLite), tanpa auto-sync.
   `GET /payroll/:id` + halaman `/payroll/[id]` (cetak
   `window.print`, CSS print lokal). Ekspor CSV: `/payroll/ekspor`
   (register), `/payroll/ekspor-pph`, `/payroll/ekspor-bpjs`.
-- Generate melewati baris yang sudah ada per (karyawan, periode)
-  — termasuk yang Terbayar — dan **tidak ada** endpoint hapus/
-  generate ulang payroll.
+- Generate ULANG menghitung ulang baris yang masih berstatus
+  **Proses** per (karyawan, periode) — id baris dipertahankan,
+  rincian snapshot diganti hasil hitung terbaru — agar koreksi
+  yang datang setelah generate pertama (klaim/lembur yang baru
+  disetujui, kasbon baru, perubahan komponen) tercermin. Sebelum
+  hitung ulang, tautan baris lama dilepas: lembur/klaim/THR
+  kembali "belum masuk payroll" dan pembayaran kasbon milik baris
+  itu dihapus (kasbon yang sempat LUNAS karenanya kembali AKTIF
+  bila sisa muncul lagi), jadi tidak ada potongan ganda dan tidak
+  ada klaim yang hilang diam-diam. Baris **Terbayar** adalah final
+  dan TIDAK pernah diubah generate; tetap **tidak ada** endpoint
+  hapus payroll. Konsekuensi alur: koreksi bulan awal tahun
+  mengharuskan generate ulang bulan Desember agar rekonsiliasi
+  Pasal 17 memakai angka terbaru (rekonsiliasi mengecualikan
+  baris periode yang sedang dihitung ulang dari akumulasi YTD).
+  Generate & ubah status payroll hanya **Admin HR**; ekspor
+  register/PPh/BPJS untuk Admin HR & Manajer (403 selain itu).
 
 ### C. Lembur (migrasi 009)
 

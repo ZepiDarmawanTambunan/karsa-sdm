@@ -228,7 +228,12 @@ ada pendaftaran mandiri.
   (PPh tidak berubah); klaim ter-flag masuk payroll.
 - Tab Kasbon: kasbon Siti Rp1,2 jt cicilan Rp300 rb; setelah
   generate, sisa berkurang tepat Rp300 rb; generate ulang periode
-  sama tidak memotong lagi.
+  sama menghitung ulang baris "Proses" — potongan tetap tepat
+  Rp300 rb (tidak ganda, tidak hilang).
+- Klaim yang baru disetujui SETELAH payroll bulannya digenerate:
+  generate ulang bulan itu (baris masih "Proses") → klaim masuk
+  slip; setelah baris ditandai "Terbayar", generate ulang tidak
+  mengubahnya lagi.
 
 ### 12. Audit, impor, rekap, slip saya, lokasi
 
