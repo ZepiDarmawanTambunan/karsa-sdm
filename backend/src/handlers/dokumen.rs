@@ -23,8 +23,11 @@
 //!   Admin HR: peran lain mendapat 404 agar keberadaannya tak bocor.
 //! - Arsip & pulihkan: hanya Admin HR. Mengarsipkan yang sudah arsip
 //!   / memulihkan yang masih aktif → 409 CONFLICT.
+//! - Daftar `?termasuk_arsip=true`: mengembalikan juga dokumen
+//!   arsip, khusus Admin HR (permintaan peran lain diabaikan) —
+//!   dasar seksi "Dokumen Terarsip" & tombol Pulihkan di UI.
 use crate::auth::AuthUser;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ValidQuery};
 use crate::models::DokumenResponse;
 use crate::repositories::{CutiRepository, DokumenRepository, KandidatRepository, KaryawanRepository, PerjalananRepository};
 use crate::services::validasi;
@@ -36,6 +39,12 @@ use axum::{
     response::Response,
     Json,
 };
+use serde::Deserialize;
+
+/// `?termasuk_arsip=true` — hanya berpengaruh untuk Admin HR;
+/// peran lain tetap hanya menerima dokumen aktif.
+#[derive(Deserialize)]
+pub struct DokumenListQuery { pub termasuk_arsip: Option<bool> }
 
 pub fn dok_resp(m: crate::entities::dokumen::Model) -> DokumenResponse {
     DokumenResponse {
@@ -182,7 +191,7 @@ pub async fn upload_pelatihan(State(st): State<AppState>, user: AuthUser, Path(i
     unggah(&st, &user, validasi::PEMILIK_PELATIHAN, &id, multipart).await
 }
 
-async fn daftar(st: &AppState, user: &AuthUser, pemilik_tipe: &str, raw_id: &str) -> AppResult<Json<Vec<DokumenResponse>>> {
+async fn daftar(st: &AppState, user: &AuthUser, pemilik_tipe: &str, raw_id: &str, termasuk_arsip: bool) -> AppResult<Json<Vec<DokumenResponse>>> {
     let pemilik_id = validasi::parse_id(raw_id, "id pemilik dokumen")?;
     pastikan_pemilik(st, pemilik_tipe, pemilik_id).await?;
     if (pemilik_tipe == validasi::PEMILIK_CUTI || pemilik_tipe == validasi::PEMILIK_DINAS || pemilik_tipe == validasi::PEMILIK_KLAIM)
@@ -205,27 +214,33 @@ async fn daftar(st: &AppState, user: &AuthUser, pemilik_tipe: &str, raw_id: &str
         }
     }
     let repo = DokumenRepository::new(st.db.clone());
-    let rows = repo.list_aktif_by_pemilik(pemilik_tipe, pemilik_id).await?;
+    // Dokumen arsip hanya terlihat Admin HR — permintaan
+    // termasuk_arsip dari peran lain diabaikan (tetap aktif saja).
+    let rows = if termasuk_arsip && user.peran == "Admin HR" {
+        repo.list_semua_by_pemilik(pemilik_tipe, pemilik_id).await?
+    } else {
+        repo.list_aktif_by_pemilik(pemilik_tipe, pemilik_id).await?
+    };
     Ok(Json(rows.into_iter().map(dok_resp).collect()))
 }
 
-pub async fn list_karyawan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
-    daftar(&st, &user, validasi::PEMILIK_KARYAWAN, &id).await
+pub async fn list_karyawan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, ValidQuery(q): ValidQuery<DokumenListQuery>) -> AppResult<Json<Vec<DokumenResponse>>> {
+    daftar(&st, &user, validasi::PEMILIK_KARYAWAN, &id, q.termasuk_arsip.unwrap_or(false)).await
 }
-pub async fn list_kandidat(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
-    daftar(&st, &user, validasi::PEMILIK_KANDIDAT, &id).await
+pub async fn list_kandidat(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, ValidQuery(q): ValidQuery<DokumenListQuery>) -> AppResult<Json<Vec<DokumenResponse>>> {
+    daftar(&st, &user, validasi::PEMILIK_KANDIDAT, &id, q.termasuk_arsip.unwrap_or(false)).await
 }
-pub async fn list_cuti(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
-    daftar(&st, &user, validasi::PEMILIK_CUTI, &id).await
+pub async fn list_cuti(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, ValidQuery(q): ValidQuery<DokumenListQuery>) -> AppResult<Json<Vec<DokumenResponse>>> {
+    daftar(&st, &user, validasi::PEMILIK_CUTI, &id, q.termasuk_arsip.unwrap_or(false)).await
 }
-pub async fn list_perjalanan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
-    daftar(&st, &user, validasi::PEMILIK_DINAS, &id).await
+pub async fn list_perjalanan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, ValidQuery(q): ValidQuery<DokumenListQuery>) -> AppResult<Json<Vec<DokumenResponse>>> {
+    daftar(&st, &user, validasi::PEMILIK_DINAS, &id, q.termasuk_arsip.unwrap_or(false)).await
 }
-pub async fn list_klaim(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
-    daftar(&st, &user, validasi::PEMILIK_KLAIM, &id).await
+pub async fn list_klaim(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, ValidQuery(q): ValidQuery<DokumenListQuery>) -> AppResult<Json<Vec<DokumenResponse>>> {
+    daftar(&st, &user, validasi::PEMILIK_KLAIM, &id, q.termasuk_arsip.unwrap_or(false)).await
 }
-pub async fn list_pelatihan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>) -> AppResult<Json<Vec<DokumenResponse>>> {
-    daftar(&st, &user, validasi::PEMILIK_PELATIHAN, &id).await
+pub async fn list_pelatihan(State(st): State<AppState>, user: AuthUser, Path(id): Path<String>, ValidQuery(q): ValidQuery<DokumenListQuery>) -> AppResult<Json<Vec<DokumenResponse>>> {
+    daftar(&st, &user, validasi::PEMILIK_PELATIHAN, &id, q.termasuk_arsip.unwrap_or(false)).await
 }
 
 /// Hak unduh peran non-pengelola (lihat aturan di kepala modul).

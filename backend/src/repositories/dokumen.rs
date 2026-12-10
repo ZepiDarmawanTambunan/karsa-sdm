@@ -28,6 +28,15 @@ impl DokumenRepository {
             .order_by_asc(dokumen::Column::Id).all(&self.db).await
     }
 
+    /// Semua dokumen satu pemilik termasuk yang terarsip — hanya
+    /// untuk Admin HR (dokumen arsip tidak terlihat peran lain).
+    pub async fn list_semua_by_pemilik(&self, pemilik_tipe: &str, pemilik_id: i32) -> Result<Vec<dokumen::Model>, DbErr> {
+        dokumen::Entity::find()
+            .filter(dokumen::Column::PemilikTipe.eq(pemilik_tipe))
+            .filter(dokumen::Column::PemilikId.eq(pemilik_id))
+            .order_by_asc(dokumen::Column::Id).all(&self.db).await
+    }
+
     pub async fn find_by_id(&self, id: i32) -> Result<Option<dokumen::Model>, DbErr> {
         dokumen::Entity::find_by_id(id).one(&self.db).await
     }
