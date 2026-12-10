@@ -21,6 +21,11 @@ pub struct Model {
     pub jadwal_nama_snapshot: Option<String>,
     pub jadwal_masuk_snapshot: Option<String>,
     pub jadwal_keluar_snapshot: Option<String>,
+    // Toleransi (menit) pola/shift saat check-in (migrasi 024),
+    // disalin bersama snapshot jadwal agar rekap keterlambatan
+    // historis tidak berubah saat pola diubah. NULL untuk baris
+    // lama sebelum migrasi ini: rekap memakai toleransi 0.
+    pub jadwal_toleransi_snapshot: Option<i32>,
     // Keterangan konteks, mis. "Di luar hari kerja (pola tetap)".
     pub keterangan: Option<String>,
     // Snapshot lokasi check-in (migrasi 013): koordinat perangkat,

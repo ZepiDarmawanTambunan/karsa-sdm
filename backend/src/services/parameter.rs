@@ -78,6 +78,18 @@ pub struct KonteksLembur {
     pub dasar_min_persen: f64,
     pub maks_jam_hari: f64,
     pub maks_jam_minggu: f64,
+    /// Aturan lembur (migrasi 024): mode penentuan keberlakuan
+    /// lembur perusahaan — PERINTAH | PENGAJUAN | HIBRIDA.
+    pub mode: String,
+    /// Durasi minimum (menit) agar lembur dihitung; di bawahnya 0.
+    pub minimum_menit: i32,
+    /// Pembulatan durasi dibayar ke BAWAH ke kelipatan menit ini
+    /// (1 = tanpa pembulatan berarti).
+    pub pembulatan_menit: i32,
+    /// Batas hari pengajuan surut (0 = tanpa batas): pengajuan
+    /// untuk tanggal yang sudah lewat lebih dari sekian hari
+    /// ditolak.
+    pub batas_hari_pengajuan: i32,
 }
 
 async fn ambil_snapshot(db: &DatabaseConnection, kunci: &str, tanggal: &str, snap: &mut Map<String, Value>) -> AppResult<f64> {
@@ -130,6 +142,10 @@ pub async fn konteks_lembur(db: &DatabaseConnection, tanggal: &str) -> AppResult
         dasar_min_persen: nilai_f64(db, "lembur.dasar_min_persen", tanggal).await?,
         maks_jam_hari: nilai_f64(db, "lembur.maks_jam_hari", tanggal).await?,
         maks_jam_minggu: nilai_f64(db, "lembur.maks_jam_minggu", tanggal).await?,
+        mode: nilai_teks(db, "lembur.mode", tanggal).await.unwrap_or_else(|_| "PENGAJUAN".to_string()),
+        minimum_menit: nilai_f64(db, "lembur.minimum_menit", tanggal).await.unwrap_or(0.0) as i32,
+        pembulatan_menit: (nilai_f64(db, "lembur.pembulatan_menit", tanggal).await.unwrap_or(1.0) as i32).max(1),
+        batas_hari_pengajuan: nilai_f64(db, "lembur.batas_hari_pengajuan", tanggal).await.unwrap_or(0.0) as i32,
     })
 }
 

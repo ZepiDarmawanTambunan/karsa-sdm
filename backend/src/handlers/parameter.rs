@@ -76,6 +76,11 @@ pub async fn update(State(st): State<AppState>, user: AuthUser, Path(kunci): Pat
     if user.peran != "Admin HR" {
         return Err(AppError::Forbidden("hanya Admin HR yang boleh mengubah parameter sistem".into()));
     }
+    // Parameter TEKS (migrasi 024): lembur.mode adalah enum teks,
+    // bukan angka — divalidasi & disimpan sebagai teks.
+    if kunci == "lembur.mode" {
+        return update_mode_lembur(st, user, body).await;
+    }
     let nilai = validasi::validasi_parameter_update(&body.nilai, &body.berlaku_mulai, &body.alasan)?;
     let repo = ParameterRepository::new(st.db.clone());
     let versi = repo.list_versi(&kunci).await?;
@@ -109,5 +114,36 @@ pub async fn update(State(st): State<AppState>, user: AuthUser, Path(kunci): Pat
     crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
         "UBAH", "parameter", None,
         format!("Parameter {} diubah dari {} menjadi {} (berlaku {}, alasan: {})", kunci, nilai_lama, nilai_teks, berlaku, body.alasan.trim())).await;
+    Ok(Json(resp(baru)))
+}
+
+/// PUT /parameter/lembur.mode — versi baru parameter TEKS mode
+/// lembur (PERINTAH/PENGAJUAN/HIBRIDA). Selain kunci ini semua
+/// parameter bernilai angka (jalur update di atas).
+async fn update_mode_lembur(st: AppState, user: AuthUser, body: ParameterUpdateInput) -> AppResult<Json<ParameterResponse>> {
+    let mode = body.nilai.trim().to_uppercase();
+    if !["PERINTAH", "PENGAJUAN", "HIBRIDA"].contains(&mode.as_str()) {
+        return Err(AppError::bad("nilai lembur.mode harus salah satu dari PERINTAH, PENGAJUAN, atau HIBRIDA"));
+    }
+    if body.alasan.trim().is_empty() || body.alasan.chars().count() > 255 {
+        return Err(AppError::bad("alasan perubahan wajib diisi (maksimal 255 karakter)"));
+    }
+    if let Some(b) = &body.berlaku_mulai { validasi::validasi_tanggal(b, "berlaku_mulai")?; }
+    let repo = ParameterRepository::new(st.db.clone());
+    let versi = repo.list_versi("lembur.mode").await?;
+    let definisi = versi.first()
+        .ok_or_else(|| AppError::not_found("parameter tidak ditemukan"))?;
+    let berlaku = body.berlaku_mulai.clone().unwrap_or_else(hari_ini);
+    let dibuat = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+    let nilai_lama = definisi.nilai.clone();
+    let baru = repo.insert_versi(
+        "lembur.mode", &mode, &definisi.satuan, &definisi.kelompok, &definisi.label,
+        &definisi.jenis, definisi.nilai_regulasi.as_deref(), definisi.sumber_regulasi.as_deref(),
+        definisi.min_sah, definisi.maks_sah, &berlaku, Some(body.alasan.trim()),
+        Some(user.id), Some(&user.nama), &dibuat,
+    ).await?;
+    crate::services::audit::catat(&crate::repositories::AuditRepository::new(st.db.clone()), Some(&user),
+        "UBAH", "parameter", None,
+        format!("Parameter lembur.mode diubah dari {} menjadi {} (berlaku {}, alasan: {})", nilai_lama, mode, berlaku, body.alasan.trim())).await;
     Ok(Json(resp(baru)))
 }

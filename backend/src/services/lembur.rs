@@ -48,6 +48,35 @@ pub fn dasar_upah_sebulan(gaji_pokok: i64, tunjangan_tetap: i64, total_upah: i64
     }
 }
 
+/// Durasi MENIT dari "HH:MM" ke "HH:MM"; selesai <= mulai berarti
+/// lewat tengah malam (+24 jam). None bila format tak terparse.
+pub fn durasi_menit(jam_mulai: &str, jam_selesai: &str) -> Option<i32> {
+    let ke_menit = |s: &str| -> Option<i64> {
+        let (h, m) = s.split_once(':')?;
+        Some(h.parse::<i64>().ok()? * 60 + m.parse::<i64>().ok()?)
+    };
+    let mulai = ke_menit(jam_mulai)?;
+    let mut selesai = ke_menit(jam_selesai)?;
+    if selesai <= mulai { selesai += 24 * 60; }
+    Some((selesai - mulai) as i32)
+}
+
+/// Aturan bayar lembur (migrasi 024), MURNI:
+/// 1. dasar = min(durasi realisasi bila ada, durasi rencana) —
+///    lembur melebihi rencana tidak dibayar tanpa persetujuan baru;
+/// 2. dasar < minimum_menit -> 0 (di bawah minimum tidak dihitung);
+/// 3. dibulatkan ke BAWAH ke kelipatan pembulatan_menit terdekat
+///    (pembulatan 1 = tanpa pembulatan berarti).
+pub fn durasi_dibayar_menit(rencana_menit: i32, realisasi_menit: Option<i32>, minimum_menit: i32, pembulatan_menit: i32) -> i32 {
+    let dasar = match realisasi_menit {
+        Some(r) => r.min(rencana_menit),
+        None => rencana_menit,
+    };
+    if dasar < minimum_menit.max(0) { return 0; }
+    let p = pembulatan_menit.max(1);
+    dasar - (dasar % p)
+}
+
 /// Durasi jam dari "HH:MM" ke "HH:MM"; selesai <= mulai berarti
 /// lewat tengah malam (+24 jam). None bila format tak terparse.
 pub fn durasi_jam(jam_mulai: &str, jam_selesai: &str) -> Option<f64> {
@@ -105,7 +134,30 @@ mod tests {
             pengali_libur_1: 2.0, pengali_libur_2: 3.0, pengali_libur_3: 4.0,
             pembagi: 173.0, dasar_min_persen: 75.0,
             maks_jam_hari: 4.0, maks_jam_minggu: 18.0,
+            mode: "PENGAJUAN".to_string(), minimum_menit: 0,
+            pembulatan_menit: 1, batas_hari_pengajuan: 0,
         }
+    }
+
+    #[test]
+    fn durasi_dibayar_aturan_migrasi_024() {
+        // Tanpa realisasi: rencana yang dibayar.
+        assert_eq!(durasi_dibayar_menit(180, None, 0, 1), 180);
+        // Realisasi lebih pendek dari rencana: realisasi dibayar.
+        assert_eq!(durasi_dibayar_menit(180, Some(120), 0, 1), 120);
+        // Realisasi lebih panjang: dibatasi rencana.
+        assert_eq!(durasi_dibayar_menit(180, Some(240), 0, 1), 180);
+        // Pembulatan 30 ke bawah: 74 -> 60; 90 -> 90.
+        assert_eq!(durasi_dibayar_menit(74, None, 0, 30), 60);
+        assert_eq!(durasi_dibayar_menit(90, None, 0, 30), 90);
+        // Minimum 30: 20 -> 0; tepat 30 -> 30.
+        assert_eq!(durasi_dibayar_menit(20, None, 30, 1), 0);
+        assert_eq!(durasi_dibayar_menit(30, None, 30, 1), 30);
+        // Gabungan: realisasi 100, minimum 30, bulat 30 -> 90.
+        assert_eq!(durasi_dibayar_menit(180, Some(100), 30, 30), 90);
+        // Durasi menit lintas malam.
+        assert_eq!(durasi_menit("22:00", "01:00"), Some(180));
+        assert_eq!(durasi_menit("17:00", "20:30"), Some(210));
     }
 
     #[test]

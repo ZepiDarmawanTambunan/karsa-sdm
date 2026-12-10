@@ -13,6 +13,7 @@ pub mod rekrutmen;
 pub mod parameter;
 pub mod komponen;
 pub mod lembur;
+pub mod perintah;
 pub mod kalender;
 pub mod kontrak;
 pub mod upah;

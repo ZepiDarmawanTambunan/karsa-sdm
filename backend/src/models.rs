@@ -105,6 +105,25 @@ pub struct KaryawanIdInput { pub karyawan_id: i32 }
 #[derive(Serialize)]
 pub struct RekapItem { pub status: String, pub jumlah: i64 }
 
+// ---------- Rekap Absensi Periode (migrasi 024) ----------
+/// Satu tanggal keterlambatan beserta menit telatnya.
+#[derive(Serialize, Clone)]
+pub struct TerlambatRincian { pub tanggal: String, pub menit: i64 }
+/// Rekap kehadiran satu karyawan dalam satu rentang tanggal:
+/// hitungan per status + total menit terlambat (dari jam masuk
+/// aktual vs jam mulai snapshot jadwal + toleransi snapshot;
+/// baris lama tanpa snapshot toleransi dihitung toleransi 0).
+#[derive(Serialize)]
+pub struct RekapPeriodeItem {
+    pub karyawan_id: i32, pub nama: String, pub divisi: String,
+    pub jumlah_hadir: i64, pub jumlah_terlambat: i64,
+    pub total_menit_terlambat: i64,
+    pub terlambat_rincian: Vec<TerlambatRincian>,
+    pub jumlah_alpa: i64, pub tanggal_alpa: Vec<String>,
+    pub jumlah_izin: i64, pub jumlah_dinas: i64,
+    pub jumlah_hari_tercatat: i64,
+}
+
 // ---------- Cuti ----------
 #[derive(Serialize)]
 pub struct CutiResponse {
@@ -313,11 +332,42 @@ pub struct LemburResponse {
     /// Peringatan batas lembur (parameter maks per hari/minggu) —
     /// dihitung saat dibaca untuk baris yang masih menunggu.
     pub peringatan: Option<String>,
+    // Aturan lembur (migrasi 024): perintah tertaut, jam realisasi,
+    // dan rincian durasi menit (rencana/realisasi/dibayar).
+    pub perintah_id: Option<i32>,
+    pub realisasi_mulai: Option<String>, pub realisasi_selesai: Option<String>,
+    pub durasi_rencana_menit: Option<i32>, pub durasi_realisasi_menit: Option<i32>,
+    pub durasi_dibayar_menit: Option<i32>,
 }
 #[derive(Deserialize)]
 pub struct LemburInput {
     pub karyawan_id: i32, pub tanggal: String, pub jam_mulai: String, pub jam_selesai: String,
     pub jenis: String, pub alasan: Option<String>,
+    // Aturan lembur (migrasi 024): perintah (SPL) tertaut — wajib
+    // di mode PERINTAH, opsional di HIBRIDA, diabaikan di PENGAJUAN.
+    pub perintah_id: Option<i32>,
+    // Realisasi boleh diisi sejak pengajuan susulan dibuat.
+    pub realisasi_mulai: Option<String>, pub realisasi_selesai: Option<String>,
+}
+
+/// Isi/ubah jam realisasi lembur (PUT /lembur/:id/realisasi).
+#[derive(Deserialize)]
+pub struct RealisasiInput {
+    pub realisasi_mulai: String, pub realisasi_selesai: String,
+}
+
+// ---------- Perintah Lembur / SPL (migrasi 024) ----------
+#[derive(Serialize)]
+pub struct PerintahLemburResponse {
+    pub id: i32, pub karyawan_id: i32, pub karyawan_nama: String, pub divisi: String,
+    pub tanggal: String, pub jam_mulai_rencana: String, pub jam_selesai_rencana: String,
+    pub tugas: String, pub dibuat_oleh_id: Option<i32>, pub dibuat_oleh_nama: Option<String>,
+    pub status: String, pub dibuat_pada: String,
+}
+#[derive(Deserialize)]
+pub struct PerintahLemburInput {
+    pub karyawan_id: i32, pub tanggal: String,
+    pub jam_mulai: String, pub jam_selesai: String, pub tugas: Option<String>,
 }
 
 // ---------- Kalender & Jenis Cuti (migrasi 010) ----------
@@ -325,7 +375,14 @@ pub type HariLiburResponse = crate::entities::hari_libur::Model;
 #[derive(Deserialize)]
 pub struct HariLiburInput {
     pub tanggal: String, pub nama: String, pub jenis: String, pub sumber: Option<String>,
+    /// Migrasi 024: tetapkan hari libur ini BUKAN hari lembur
+    /// (false). Kosong pada ubah = pertahankan nilai lama; pada
+    /// buat baru kosong berarti true (berlaku).
+    pub lembur_berlaku: Option<bool>,
 }
+/// Penetapan flag lembur hari libur (PUT /kalender/libur/:id/lembur-berlaku).
+#[derive(Deserialize)]
+pub struct LemburBerlakuInput { pub lembur_berlaku: bool }
 pub type JenisCutiResponse = crate::entities::jenis_cuti::Model;
 #[derive(Serialize)]
 pub struct SaldoCutiResponse {

@@ -19,6 +19,7 @@ pub mod komponen_gaji;
 pub mod karyawan_komponen;
 pub mod payroll_detail;
 pub mod lembur;
+pub mod perintah_lembur;
 pub mod lembur_segm;
 pub mod hari_libur;
 pub mod jenis_cuti;

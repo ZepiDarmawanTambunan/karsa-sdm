@@ -7,6 +7,7 @@ pub mod seed;
 pub mod parameter;
 pub mod persetujuan;
 pub mod lembur;
+pub mod rekap_absensi;
 pub mod kalender;
 pub mod kontrak;
 pub mod seed_referensi;

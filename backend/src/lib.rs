@@ -52,6 +52,11 @@ pub fn build_app(state: AppState) -> Router {
         .route("/absensi/checkin", post(handlers::absensi::checkin))
         .route("/absensi/checkout", post(handlers::absensi::checkout))
         .route("/absensi/rekap", get(handlers::absensi::rekap))
+        // Rekap absensi periode (migrasi 024): telat (total menit +
+        // rincian) & tidak hadir per karyawan; rute statis sebelum
+        // /absensi/:id/foto/:jenis.
+        .route("/absensi/rekap-periode", get(handlers::absensi::rekap_periode))
+        .route("/absensi/rekap-periode/ekspor", get(handlers::absensi::rekap_periode_ekspor))
         // Absensi ONLINE foto + GPS (migrasi 023): self-service
         // khusus akun Karyawan untuk dirinya sendiri (multipart;
         // DefaultBodyLimit dimatikan seperti route unggahan lain —
@@ -105,12 +110,22 @@ pub fn build_app(state: AppState) -> Router {
         .route("/lembur", get(handlers::lembur::list).post(handlers::lembur::create))
         .route("/lembur/:id", get(handlers::lembur::get_one).delete(handlers::lembur::hapus_tidak_didukung))
         .route("/lembur/:id/status", put(handlers::lembur::update_status))
+        // Realisasi lembur (migrasi 024): pemilik/atasan mengisi jam
+        // aktual selama pengajuan masih menunggu.
+        .route("/lembur/:id/realisasi", put(handlers::lembur::update_realisasi))
+        // Perintah lembur / SPL digital (migrasi 024): dibuat
+        // atasan/HR, dibatalkan lewat perubahan status (bukan hapus).
+        .route("/perintah-lembur", get(handlers::perintah::list).post(handlers::perintah::create))
+        .route("/perintah-lembur/:id/status", put(handlers::perintah::update_status))
         // Kalender libur & master cuti (migrasi 010): libur dikelola
         // Admin HR/Manajer, dinonaktifkan bukan dihapus (405).
         .route("/kalender/libur", get(handlers::kalender::list_libur).post(handlers::kalender::create_libur))
         .route("/kalender/libur/:id", put(handlers::kalender::update_libur)
             .delete(handlers::kalender::hapus_libur_tidak_didukung))
         .route("/kalender/libur/:id/status", put(handlers::kalender::status_libur))
+        // Flag lembur hari libur (migrasi 024): perusahaan menetapkan
+        // hari libur tertentu bukan hari lembur.
+        .route("/kalender/libur/:id/lembur-berlaku", put(handlers::kalender::set_lembur_berlaku))
         .route("/jenis-cuti", get(handlers::kalender::list_jenis))
         .route("/karyawan/:id/saldo-cuti", get(handlers::kalender::list_saldo))
         // Kontrak kerja (migrasi 011): DELETE -> 405.

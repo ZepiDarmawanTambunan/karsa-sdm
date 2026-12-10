@@ -26,6 +26,16 @@ pub struct Model {
     pub payroll_id: Option<i32>,
     pub nama_snapshot: Option<String>,
     pub divisi_snapshot: Option<String>,
+    // Aturan lembur (migrasi 024): tautan perintah lembur (SPL),
+    // jam realisasi aktual, dan rincian durasi (menit) yang menjadi
+    // dasar total_jam/total_upah snapshot: dibayar =
+    // min(realisasi bila ada, rencana) -> minimum -> pembulatan.
+    pub perintah_id: Option<i32>,
+    pub realisasi_mulai: Option<String>,
+    pub realisasi_selesai: Option<String>,
+    pub durasi_rencana_menit: Option<i32>,
+    pub durasi_realisasi_menit: Option<i32>,
+    pub durasi_dibayar_menit: Option<i32>,
     pub dibuat_pada: String,
     pub diubah_pada: String,
 }

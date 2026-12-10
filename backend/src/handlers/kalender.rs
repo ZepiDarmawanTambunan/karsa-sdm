@@ -5,7 +5,7 @@
 //! Service kalender dari kuota master.
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult, ValidJson, ValidQuery};
-use crate::models::{AktifInput, HariLiburInput, HariLiburResponse, JenisCutiResponse, SaldoCutiResponse};
+use crate::models::{AktifInput, HariLiburInput, HariLiburResponse, JenisCutiResponse, LemburBerlakuInput, SaldoCutiResponse};
 use crate::repositories::{KalenderRepository, KaryawanRepository};
 use crate::services::{kalender as svc, validasi};
 use crate::AppState;
@@ -39,7 +39,7 @@ pub async fn create_libur(State(st): State<AppState>, user: AuthUser, ValidJson(
     if repo.find_libur_tanggal(&body.tanggal).await?.is_some() {
         return Err(AppError::conflict("tanggal itu sudah terdaftar sebagai hari libur aktif; ubah atau nonaktifkan yang lama terlebih dahulu"));
     }
-    Ok(Json(repo.create_libur(&body.tanggal, &body.nama, &body.jenis, body.sumber.as_deref()).await?))
+    Ok(Json(repo.create_libur_flag(&body.tanggal, &body.nama, &body.jenis, body.sumber.as_deref(), body.lembur_berlaku.unwrap_or(true)).await?))
 }
 
 pub async fn update_libur(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<HariLiburInput>) -> AppResult<Json<HariLiburResponse>> {
@@ -52,7 +52,24 @@ pub async fn update_libur(State(st): State<AppState>, user: AuthUser, Path(raw):
             return Err(AppError::conflict("tanggal itu sudah terdaftar sebagai hari libur aktif lain"));
         }
     }
-    repo.update_libur(id, &body.tanggal, &body.nama, &body.jenis, body.sumber.as_deref()).await?
+    let mut hasil = repo.update_libur(id, &body.tanggal, &body.nama, &body.jenis, body.sumber.as_deref()).await?
+        .ok_or_else(|| AppError::not_found("hari libur tidak ditemukan"))?;
+    // Flag lembur (migrasi 024): hanya diubah bila klien mengirimnya.
+    if let Some(berlaku) = body.lembur_berlaku {
+        hasil = repo.set_libur_lembur_berlaku(id, berlaku).await?
+            .ok_or_else(|| AppError::not_found("hari libur tidak ditemukan"))?;
+    }
+    Ok(Json(hasil))
+}
+
+/// PUT /kalender/libur/:id/lembur-berlaku — toggle perusahaan:
+/// hari libur ini hari lembur yang berlaku atau bukan (migrasi
+/// 024). Bila bukan, pengajuan lembur pada tanggal itu ditolak.
+pub async fn set_lembur_berlaku(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<LemburBerlakuInput>) -> AppResult<Json<HariLiburResponse>> {
+    hanya_hr_manajer(&user)?;
+    let id = validasi::parse_id(&raw, "id hari libur")?;
+    let repo = KalenderRepository::new(st.db.clone());
+    repo.set_libur_lembur_berlaku(id, body.lembur_berlaku).await?
         .map(Json).ok_or_else(|| AppError::not_found("hari libur tidak ditemukan"))
 }
 

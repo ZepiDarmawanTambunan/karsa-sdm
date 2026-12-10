@@ -284,6 +284,43 @@ pub fn validasi_lembur(i: &crate::models::LemburInput) -> AppResult<()> {
     }
     validasi_enum(&i.jenis, "jenis", &JENIS_LEMBUR)?;
     if let Some(a) = &i.alasan { maks(a, "alasan", 255)?; }
+    // Aturan lembur (migrasi 024): perintah tertaut & realisasi.
+    if let Some(p) = i.perintah_id { validasi_id(p, "perintah_id")?; }
+    match (&i.realisasi_mulai, &i.realisasi_selesai) {
+        (Some(m), Some(s)) => {
+            validasi_jam(m, "realisasi_mulai")?;
+            validasi_jam(s, "realisasi_selesai")?;
+            if m.trim() == s.trim() {
+                return Err(AppError::bad("realisasi_selesai tidak boleh sama dengan realisasi_mulai (durasi realisasi 0)"));
+            }
+        }
+        (None, None) => {}
+        _ => return Err(AppError::bad("realisasi_mulai dan realisasi_selesai harus diisi berpasangan")),
+    }
+    Ok(())
+}
+
+/// Perintah lembur (SPL): karyawan, tanggal & jam rencana sah;
+/// jam selesai tidak boleh sama dengan jam mulai.
+pub fn validasi_perintah_lembur(i: &crate::models::PerintahLemburInput) -> AppResult<()> {
+    validasi_id(i.karyawan_id, "karyawan_id")?;
+    validasi_tanggal(&i.tanggal, "tanggal")?;
+    validasi_jam(&i.jam_mulai, "jam_mulai")?;
+    validasi_jam(&i.jam_selesai, "jam_selesai")?;
+    if i.jam_mulai.trim() == i.jam_selesai.trim() {
+        return Err(AppError::bad("jam_selesai tidak boleh sama dengan jam_mulai (durasi perintah 0)"));
+    }
+    if let Some(t) = &i.tugas { maks(t, "tugas", 500)?; }
+    Ok(())
+}
+
+/// Isi realisasi lembur: pasangan jam sah dan tidak nol durasi.
+pub fn validasi_realisasi(i: &crate::models::RealisasiInput) -> AppResult<()> {
+    validasi_jam(&i.realisasi_mulai, "realisasi_mulai")?;
+    validasi_jam(&i.realisasi_selesai, "realisasi_selesai")?;
+    if i.realisasi_mulai.trim() == i.realisasi_selesai.trim() {
+        return Err(AppError::bad("realisasi_selesai tidak boleh sama dengan realisasi_mulai (durasi realisasi 0)"));
+    }
     Ok(())
 }
 

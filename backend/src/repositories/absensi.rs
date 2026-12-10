@@ -34,6 +34,14 @@ impl AbsensiRepository {
     /// saat check-in, dan keterangan konteks (mis. di luar hari kerja).
     #[allow(clippy::too_many_arguments)]
     pub async fn create_berjadwal(&self, karyawan_id: i32, tanggal: &str, jam_masuk: Option<String>, jam_keluar: Option<String>, status: &str, lembur_jam: f64, nama_snapshot: &str, divisi_snapshot: &str, jadwal: Option<(&str, &str, &str)>, keterangan: Option<&str>) -> Result<absensi::Model, DbErr> {
+        self.create_berjadwal_tol(karyawan_id, tanggal, jam_masuk, jam_keluar, status, lembur_jam, nama_snapshot, divisi_snapshot, jadwal, None, keterangan).await
+    }
+    /// Varian dengan snapshot TOLERANSI jadwal (migrasi 024): tuple
+    /// jadwal tetap (nama, masuk, keluar); toleransi menit pola/shift
+    /// yang berlaku disimpan terpisah agar rekap keterlambatan
+    /// historis stabil walau pola diubah sesudahnya.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_berjadwal_tol(&self, karyawan_id: i32, tanggal: &str, jam_masuk: Option<String>, jam_keluar: Option<String>, status: &str, lembur_jam: f64, nama_snapshot: &str, divisi_snapshot: &str, jadwal: Option<(&str, &str, &str)>, toleransi_menit: Option<i32>, keterangan: Option<&str>) -> Result<absensi::Model, DbErr> {
         let (jn, jm, jk) = match jadwal {
             Some((n, m, k)) => (Some(n.to_string()), Some(m.to_string()), Some(k.to_string())),
             None => (None, None, None),
@@ -44,6 +52,7 @@ impl AbsensiRepository {
             status: Set(status.to_string()), lembur_jam: Set(lembur_jam),
             nama_snapshot: Set(Some(nama_snapshot.to_string())), divisi_snapshot: Set(Some(divisi_snapshot.to_string())),
             jadwal_nama_snapshot: Set(jn), jadwal_masuk_snapshot: Set(jm), jadwal_keluar_snapshot: Set(jk),
+            jadwal_toleransi_snapshot: Set(toleransi_menit),
             keterangan: Set(keterangan.map(|s| s.to_string())),
             ..Default::default()
         }.insert(&self.db).await
@@ -68,6 +77,12 @@ impl AbsensiRepository {
     /// memberi jadwal baru (baris lama tanpa snapshot).
     #[allow(clippy::too_many_arguments)]
     pub async fn isi_masuk(&self, id: i32, jam_masuk: &str, status: &str, jadwal: Option<(&str, &str, &str)>, keterangan: Option<&str>) -> Result<Option<absensi::Model>, DbErr> {
+        self.isi_masuk_tol(id, jam_masuk, status, jadwal, None, keterangan).await
+    }
+    /// Seperti isi_masuk, plus snapshot toleransi jadwal (migrasi
+    /// 024) yang hanya ditulis bersama snapshot jadwal baru.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn isi_masuk_tol(&self, id: i32, jam_masuk: &str, status: &str, jadwal: Option<(&str, &str, &str)>, toleransi_menit: Option<i32>, keterangan: Option<&str>) -> Result<Option<absensi::Model>, DbErr> {
         let Some(m) = self.find_by_id(id).await? else { return Ok(None) };
         let mut a: absensi::ActiveModel = m.into();
         a.jam_masuk = Set(Some(jam_masuk.to_string()));
@@ -76,6 +91,7 @@ impl AbsensiRepository {
             a.jadwal_nama_snapshot = Set(Some(n.to_string()));
             a.jadwal_masuk_snapshot = Set(Some(jm.to_string()));
             a.jadwal_keluar_snapshot = Set(Some(jk.to_string()));
+            a.jadwal_toleransi_snapshot = Set(toleransi_menit);
         }
         if keterangan.is_some() { a.keterangan = Set(keterangan.map(|s| s.to_string())); }
         Ok(Some(a.update(&self.db).await?))

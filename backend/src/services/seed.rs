@@ -61,7 +61,7 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
             if k.status.as_deref() == Some("Nonaktif") { continue; }
             let kid = ids[idx];
             if k.status.as_deref() == Some("Cuti") {
-                absensi.create_berjadwal(kid, &ds, None, None, "Izin", 0.0, &k.nama, &k.divisi, Some((jadwal::NAMA_TETAP_BAWAAN, "08:00", "17:00")), None).await?;
+                absensi.create_berjadwal_tol(kid, &ds, None, None, "Izin", 0.0, &k.nama, &k.divisi, Some((jadwal::NAMA_TETAP_BAWAAN, "08:00", "17:00")), Some(0), None).await?;
                 continue;
             }
             let pola = (idx as i64 + offset) % 10;
@@ -75,7 +75,7 @@ pub async fn seed_if_empty(db: DatabaseConnection) -> Result<(), sea_orm::DbErr>
             let keluar = if masuk.is_some() { Some("17:00".to_string()) } else { None };
             // Absensi historis seed mengikuti pola TETAP bawaan 08:00-17:00;
             // snapshot jadwalnya ditulis persis seperti check-in nyata.
-            absensi.create_berjadwal(kid, &ds, masuk, keluar, status, lembur, &k.nama, &k.divisi, Some((jadwal::NAMA_TETAP_BAWAAN, "08:00", "17:00")), None).await?;
+            absensi.create_berjadwal_tol(kid, &ds, masuk, keluar, status, lembur, &k.nama, &k.divisi, Some((jadwal::NAMA_TETAP_BAWAAN, "08:00", "17:00")), Some(0), None).await?;
         }
     }
 

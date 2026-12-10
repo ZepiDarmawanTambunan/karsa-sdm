@@ -107,9 +107,9 @@ pub async fn checkin(State(st): State<AppState>, _u: AuthUser, ValidJson(body): 
     let keterangan = if berlaku.di_luar_hari_kerja {
         Some("Di luar hari kerja (pola tetap)")
     } else { None };
-    let r = repo.create_berjadwal(
+    let r = repo.create_berjadwal_tol(
         body.karyawan_id, &tanggal, Some(jam), None, status, 0.0, &k.nama, &k.divisi,
-        Some((&berlaku.nama, &berlaku.jam_masuk, &berlaku.jam_keluar)), keterangan,
+        Some((&berlaku.nama, &berlaku.jam_masuk, &berlaku.jam_keluar)), Some(berlaku.toleransi_menit), keterangan,
     ).await?;
     let r = proses_lokasi(&st, &repo, r, body.lat, body.long, &tanggal).await;
     Ok(Json(resp(&st, r).await))
@@ -371,12 +371,12 @@ pub async fn masuk_online(State(st): State<AppState>, user: AuthUser, multipart:
             let jadwal_opt = if existing.jadwal_nama_snapshot.is_none() {
                 Some((berlaku.nama.as_str(), berlaku.jam_masuk.as_str(), berlaku.jam_keluar.as_str()))
             } else { None };
-            repo.isi_masuk(existing.id, &jam, status, jadwal_opt, keterangan).await?
+            repo.isi_masuk_tol(existing.id, &jam, status, jadwal_opt, Some(berlaku.toleransi_menit), keterangan).await?
                 .ok_or_else(|| AppError::not_found("absensi tidak ditemukan"))?
         }
-        None => repo.create_berjadwal(
+        None => repo.create_berjadwal_tol(
             k.id, &tanggal, Some(jam), None, status, 0.0, &k.nama, &k.divisi,
-            Some((&berlaku.nama, &berlaku.jam_masuk, &berlaku.jam_keluar)), keterangan,
+            Some((&berlaku.nama, &berlaku.jam_masuk, &berlaku.jam_keluar)), Some(berlaku.toleransi_menit), keterangan,
         ).await?,
     };
     let r = match &masukan.foto {
@@ -481,6 +481,85 @@ pub async fn foto(State(st): State<AppState>, user: AuthUser, Path((raw_id, jeni
         .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"foto-absensi-{id}-{jenis}\""))
         .body(Body::from(bytes))
         .map_err(|e| AppError::Internal(format!("respons foto gagal dibangun: {e}")))
+}
+
+// ---------- Rekap Absensi Periode (migrasi 024) ----------
+//
+// GET /absensi/rekap-periode?dari&sampai: agregasi per karyawan
+// aktif (hadir/terlambat + total menit & rincian tanggalnya/alpa
+// + tanggalnya/izin/dinas) untuk rentang tanggal pilihan — beda
+// dari /absensi/rekap mingguan di bawah yang perilakunya tetap.
+// Admin HR & Manajer melihat semua; peran Karyawan hanya baris
+// miliknya sendiri. Ekspor CSV di /absensi/rekap-periode/ekspor.
+
+#[derive(Deserialize)]
+pub struct RekapPeriodeQuery { pub dari: Option<String>, pub sampai: Option<String> }
+
+fn validasi_rentang_rekap(q: &RekapPeriodeQuery) -> AppResult<(String, String)> {
+    let dari = q.dari.as_deref().filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::bad("parameter 'dari' (YYYY-MM-DD) wajib diisi"))?;
+    let sampai = q.sampai.as_deref().filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::bad("parameter 'sampai' (YYYY-MM-DD) wajib diisi"))?;
+    let d = validasi::validasi_tanggal(dari, "dari")?;
+    let s = validasi::validasi_tanggal(sampai, "sampai")?;
+    if s < d {
+        return Err(AppError::bad("tanggal 'sampai' tidak boleh lebih awal dari tanggal 'dari'"));
+    }
+    if (s - d).num_days() > 365 {
+        return Err(AppError::bad("rentang rekap terlalu panjang: maksimal 366 hari"));
+    }
+    Ok((dari.to_string(), sampai.to_string()))
+}
+
+async fn susun_rekap_periode(st: &AppState, user: &AuthUser, dari: &str, sampai: &str) -> AppResult<Vec<crate::models::RekapPeriodeItem>> {
+    let repo = AbsensiRepository::new(st.db.clone());
+    let mut rows = repo.list_between(dari, sampai).await?;
+    let krepo = KaryawanRepository::new(st.db.clone());
+    let mut master = std::collections::HashMap::new();
+    for k in krepo.list(None, None, None).await? {
+        master.insert(k.id, crate::services::rekap_absensi::KaryawanRingkas {
+            nama: k.nama.clone(), divisi: k.divisi.clone(),
+            aktif: k.status != "Nonaktif",
+        });
+    }
+    if user.peran == "Karyawan" {
+        // Self-service: hanya baris milik akun sendiri, apa adanya.
+        let own = user.karyawan_id.unwrap_or(-1);
+        rows.retain(|r| r.karyawan_id == own);
+        return Ok(crate::services::rekap_absensi::susun(&rows, &master, false));
+    }
+    Ok(crate::services::rekap_absensi::susun(&rows, &master, true))
+}
+
+pub async fn rekap_periode(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<RekapPeriodeQuery>) -> AppResult<Json<Vec<crate::models::RekapPeriodeItem>>> {
+    let (dari, sampai) = validasi_rentang_rekap(&q)?;
+    Ok(Json(susun_rekap_periode(&st, &user, &dari, &sampai).await?))
+}
+
+fn csv_escape_rekap(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains(';') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+pub async fn rekap_periode_ekspor(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<RekapPeriodeQuery>) -> AppResult<impl axum::response::IntoResponse> {
+    let (dari, sampai) = validasi_rentang_rekap(&q)?;
+    let items = susun_rekap_periode(&st, &user, &dari, &sampai).await?;
+    let mut csv = String::from("karyawan_id,nama,divisi,jumlah_hadir,jumlah_terlambat,total_menit_terlambat,tanggal_terlambat,jumlah_alpa,tanggal_alpa,jumlah_izin,jumlah_dinas,jumlah_hari_tercatat\n");
+    for it in &items {
+        let rincian = it.terlambat_rincian.iter()
+            .map(|r| format!("{} ({} menit)", r.tanggal, r.menit))
+            .collect::<Vec<_>>().join("; ");
+        csv.push_str(&format!("{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            it.karyawan_id, csv_escape_rekap(&it.nama), csv_escape_rekap(&it.divisi),
+            it.jumlah_hadir, it.jumlah_terlambat, it.total_menit_terlambat,
+            csv_escape_rekap(&rincian), it.jumlah_alpa,
+            csv_escape_rekap(&it.tanggal_alpa.join("; ")),
+            it.jumlah_izin, it.jumlah_dinas, it.jumlah_hari_tercatat));
+    }
+    Ok((StatusCode::OK, [(header::CONTENT_TYPE, "text/csv; charset=utf-8")], csv))
 }
 
 /// Ringkasan per status untuk minggu berjalan (Senin s/d hari ini).

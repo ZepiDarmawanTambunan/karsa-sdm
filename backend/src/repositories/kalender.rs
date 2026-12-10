@@ -26,10 +26,13 @@ impl KalenderRepository {
             .one(&self.db).await
     }
     pub async fn create_libur(&self, tanggal: &str, nama: &str, jenis: &str, sumber: Option<&str>) -> Result<hari_libur::Model, DbErr> {
+        self.create_libur_flag(tanggal, nama, jenis, sumber, true).await
+    }
+    pub async fn create_libur_flag(&self, tanggal: &str, nama: &str, jenis: &str, sumber: Option<&str>, lembur_berlaku: bool) -> Result<hari_libur::Model, DbErr> {
         hari_libur::ActiveModel {
             tanggal: Set(tanggal.to_string()), nama: Set(nama.to_string()),
             jenis: Set(jenis.to_string()), sumber: Set(sumber.map(|s| s.to_string())),
-            aktif: Set(true), ..Default::default()
+            aktif: Set(true), lembur_berlaku: Set(lembur_berlaku), ..Default::default()
         }.insert(&self.db).await
     }
     pub async fn update_libur(&self, id: i32, tanggal: &str, nama: &str, jenis: &str, sumber: Option<&str>) -> Result<Option<hari_libur::Model>, DbErr> {
@@ -37,6 +40,14 @@ impl KalenderRepository {
         let mut a: hari_libur::ActiveModel = m.into();
         a.tanggal = Set(tanggal.to_string()); a.nama = Set(nama.to_string());
         a.jenis = Set(jenis.to_string()); a.sumber = Set(sumber.map(|s| s.to_string()));
+        Ok(Some(a.update(&self.db).await?))
+    }
+    /// Tetapkan flag lembur_berlaku satu hari libur (migrasi 024):
+    /// false = perusahaan menetapkan hari itu BUKAN hari lembur.
+    pub async fn set_libur_lembur_berlaku(&self, id: i32, berlaku: bool) -> Result<Option<hari_libur::Model>, DbErr> {
+        let Some(m) = self.find_libur_by_id(id).await? else { return Ok(None) };
+        let mut a: hari_libur::ActiveModel = m.into();
+        a.lembur_berlaku = Set(berlaku);
         Ok(Some(a.update(&self.db).await?))
     }
     pub async fn set_libur_aktif(&self, id: i32, aktif: bool) -> Result<Option<hari_libur::Model>, DbErr> {

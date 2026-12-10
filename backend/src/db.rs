@@ -61,6 +61,7 @@ pub const MIGRATIONS_MYSQL: &[(&str, &str)] = &[
     ("021_pelatihan", include_str!("../migrations/mysql/021_pelatihan.sql")),
     ("022_pdp", include_str!("../migrations/mysql/022_pdp.sql")),
     ("023_absensi_foto", include_str!("../migrations/mysql/023_absensi_foto.sql")),
+    ("024_aturan_lembur_rekap", include_str!("../migrations/mysql/024_aturan_lembur_rekap.sql")),
 ];
 pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[
     ("001_init", include_str!("../migrations/sqlite/001_init.sql")),
@@ -86,6 +87,7 @@ pub const MIGRATIONS_SQLITE: &[(&str, &str)] = &[
     ("021_pelatihan", include_str!("../migrations/sqlite/021_pelatihan.sql")),
     ("022_pdp", include_str!("../migrations/sqlite/022_pdp.sql")),
     ("023_absensi_foto", include_str!("../migrations/sqlite/023_absensi_foto.sql")),
+    ("024_aturan_lembur_rekap", include_str!("../migrations/sqlite/024_aturan_lembur_rekap.sql")),
 ];
 
 fn migrations_for(d: Dialect) -> &'static [(&'static str, &'static str)] {

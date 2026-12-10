@@ -15,6 +15,10 @@ pub struct Model {
     pub jenis: String,
     pub sumber: Option<String>,
     pub aktif: bool,
+    /// Migrasi 024: perusahaan menetapkan hari libur ini sebagai
+    /// hari lembur yang berlaku (true, bawaan) atau tidak (false —
+    /// pengajuan lembur pada tanggal ini ditolak di semua mode).
+    pub lembur_berlaku: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

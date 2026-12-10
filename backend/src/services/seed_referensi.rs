@@ -71,6 +71,10 @@ const PARAM_BAWAAN: &[DefParam] = &[
     DefParam { kunci: "lembur.dasar_min_persen", nilai: "75", satuan: "PERSEN", kelompok: "Lembur", label: "Lembur — dasar minimum bila tunjangan tetap kecil (% x upah)", jenis: "REGULASI", regulasi: Some("75"), sumber: Some("Kepmenakertrans 102/2004"), min: Some(0.0), maks: Some(100.0) },
     DefParam { kunci: "lembur.maks_jam_hari", nilai: "4", satuan: "JAM", kelompok: "Lembur", label: "Lembur — batas jam per hari (peringatan persetujuan)", jenis: "REGULASI", regulasi: Some("4"), sumber: Some("PP 35/2021 Pasal 26"), min: Some(0.0), maks: Some(24.0) },
     DefParam { kunci: "lembur.maks_jam_minggu", nilai: "18", satuan: "JAM", kelompok: "Lembur", label: "Lembur — batas jam per minggu (peringatan persetujuan)", jenis: "REGULASI", regulasi: Some("18"), sumber: Some("PP 35/2021 Pasal 26"), min: Some(0.0), maks: Some(168.0) },
+    DefParam { kunci: "lembur.mode", nilai: "PENGAJUAN", satuan: "MODE", kelompok: "Lembur", label: "Lembur — mode penentuan berlaku: PERINTAH (wajib SPL), PENGAJUAN (pengajuan karyawan), HIBRIDA (keduanya)", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("PP 35/2021 Pasal 28: lembur atas perintah pengusaha & persetujuan pekerja — mode adalah pilihan alur perusahaan"), min: None, maks: None },
+    DefParam { kunci: "lembur.minimum_menit", nilai: "0", satuan: "MENIT", kelompok: "Lembur", label: "Lembur — durasi minimum agar dihitung (menit); di bawahnya dibayar 0", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan (regulasi tidak mengatur durasi minimum)"), min: Some(0.0), maks: Some(480.0) },
+    DefParam { kunci: "lembur.pembulatan_menit", nilai: "1", satuan: "MENIT", kelompok: "Lembur", label: "Lembur — pembulatan durasi dibayar ke bawah ke kelipatan menit ini (1 = tanpa pembulatan)", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan (regulasi tidak mengatur pembulatan)"), min: Some(1.0), maks: Some(240.0) },
+    DefParam { kunci: "lembur.batas_hari_pengajuan", nilai: "0", satuan: "HARI", kelompok: "Lembur", label: "Lembur — batas hari pengajuan surut (0 = tanpa batas); tanggal lewat lebih dari ini ditolak", jenis: "KEBIJAKAN", regulasi: None, sumber: Some("Kebijakan perusahaan (regulasi tidak mengatur batas pengajuan)"), min: Some(0.0), maks: Some(365.0) },
     DefParam { kunci: "sakit.persen_bulan_1_4", nilai: "100", satuan: "PERSEN", kelompok: "Lainnya", label: "Upah sakit — bulan ke 1-4 (% upah)", jenis: "REGULASI", regulasi: Some("100"), sumber: Some("UU 13/2003 Pasal 93 ayat (3)"), min: Some(0.0), maks: Some(100.0) },
     DefParam { kunci: "sakit.persen_bulan_5_8", nilai: "75", satuan: "PERSEN", kelompok: "Lainnya", label: "Upah sakit — bulan ke 5-8 (% upah)", jenis: "REGULASI", regulasi: Some("75"), sumber: Some("UU 13/2003 Pasal 93 ayat (3)"), min: Some(0.0), maks: Some(100.0) },
     DefParam { kunci: "sakit.persen_bulan_9_12", nilai: "50", satuan: "PERSEN", kelompok: "Lainnya", label: "Upah sakit — bulan ke 9-12 (% upah)", jenis: "REGULASI", regulasi: Some("50"), sumber: Some("UU 13/2003 Pasal 93 ayat (3)"), min: Some(0.0), maks: Some(100.0) },
@@ -156,6 +160,42 @@ pub async fn seed_semua(db: DatabaseConnection) -> Result<(), sea_orm::DbErr> {
     sesuaikan_status_berjenjang(&db).await?;
     seed_pelengkap(&db).await?;
     seed_pelengkap_jm(&db).await?;
+    seed_aturan_lembur(&db).await?;
+    Ok(())
+}
+
+/// Seed ronde aturan lembur (migrasi 024), idempotent:
+/// - 1 perintah lembur (SPL) contoh AKTIF untuk Dewi Lestari
+///   (karyawan tertaut akun karyawan@karsa.id) pada tanggal dekat
+///   (hari ini + 3), dibuat atas nama akun manajer (Budi, atasan
+///   Dewi) — hanya bila belum ada perintah untuk Dewi tanggal itu.
+/// - 1 hari libur contoh dengan lembur_berlaku = false: Cuti
+///   Bersama Hari Raya Natal 2026-12-24. Diterapkan SATU KALI
+///   (penanda), agar perubahan Admin HR sesudahnya tidak ditimpa
+///   seed; contoh ini dapat diubah dari halaman Kalender.
+async fn seed_aturan_lembur(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
+    let karyawan = KaryawanRepository::new(db.clone());
+    if let Some(dewi) = ambil_karyawan(&karyawan, "dewi.lestari@karsa.id").await {
+        let tanggal = (Local::now().date_naive() + Duration::days(3)).format("%Y-%m-%d").to_string();
+        let repo = PerintahLemburRepository::new(db.clone());
+        let sudah = repo.list(Some(dewi.id), None).await?.iter().any(|p| p.tanggal == tanggal);
+        if !sudah {
+            let users = UserRepository::new(db.clone());
+            let pembuat = users.find_by_email("manajer@karsa.id").await?;
+            repo.create(dewi.id, &tanggal, "17:00", "19:00",
+                "Contoh perintah lembur (SPL) untuk testing mode PERINTAH",
+                pembuat.as_ref().map(|u| u.id), pembuat.as_ref().map(|u| u.nama.as_str()),
+                &sekarang()).await?;
+        }
+    }
+    let penanda = ParameterRepository::new(db.clone());
+    if !penanda.penanda_ada("libur_lembur_contoh_v1").await? {
+        let kalender_repo = KalenderRepository::new(db.clone());
+        if let Some(libur) = kalender_repo.find_libur_tanggal("2026-12-24").await? {
+            kalender_repo.set_libur_lembur_berlaku(libur.id, false).await?;
+        }
+        penanda.penanda_tandai("libur_lembur_contoh_v1", &sekarang()).await?;
+    }
     Ok(())
 }
 
@@ -600,7 +640,8 @@ async fn buat_lembur_contoh(repo: &LemburRepository, db: &DatabaseConnection, k:
     repo.create(k.id, tanggal, "17:00", "20:00", "HARI_KERJA",
         "Lembur contoh untuk testing", status, hasil.total_jam,
         hasil.upah_sejam, hasil.dasar_upah, hasil.total_upah,
-        Some("5_HARI"), &segmen, &k.nama, &k.divisi, &sekarang()).await?;
+        Some("5_HARI"), &segmen, &k.nama, &k.divisi, &sekarang(),
+        None, None, (Some(180), None, Some(180))).await?;
     Ok(())
 }
 
