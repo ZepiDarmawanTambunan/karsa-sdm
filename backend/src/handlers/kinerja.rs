@@ -11,13 +11,22 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 pub struct ListQuery { pub periode: Option<String> }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<KinerjaResponse>>> {
+fn wajib_hr_manajer(user: &AuthUser) -> AppResult<()> {
+    if user.peran != "Admin HR" && user.peran != "Manajer" {
+        return Err(AppError::Forbidden("hanya Admin HR atau Manajer yang boleh mengelola penilaian kinerja".into()));
+    }
+    Ok(())
+}
+
+pub async fn list(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<KinerjaResponse>>> {
     // Filter periode pada daftar harus format YYYY-MM yang sah.
     if let Some(p) = &q.periode { if !p.is_empty() { validasi::validasi_periode(p, "periode")?; } }
     let repo = KinerjaRepository::new(st.db.clone());
     let karyawan = KaryawanRepository::new(st.db.clone());
     let mut out = Vec::new();
     for k in repo.list(q.periode.as_deref()).await? {
+        // Self-service: peran Karyawan hanya melihat penilaiannya sendiri.
+        if user.peran == "Karyawan" && user.karyawan_id != Some(k.karyawan_id) { continue; }
         // Riwayat penilaian memakai SNAPSHOT (migrasi 002); fallback ke
         // master hanya untuk baris lama tanpa snapshot.
         let m = karyawan.find_by_id(k.karyawan_id).await?;
@@ -34,7 +43,8 @@ pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): Valid
     }
     Ok(Json(out))
 }
-pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KinerjaInput>) -> AppResult<Json<KinerjaResponse>> {
+pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<KinerjaInput>) -> AppResult<Json<KinerjaResponse>> {
+    wajib_hr_manajer(&user)?;
     validasi::validasi_kinerja(&body)?;
     validasi::validasi_id(body.karyawan_id, "karyawan_id")?;
     let karyawan = KaryawanRepository::new(st.db.clone());
@@ -44,7 +54,8 @@ pub async fn create(State(st): State<AppState>, _u: AuthUser, ValidJson(body): V
     Ok(Json(KinerjaResponse { id: k.id, karyawan_id: k.karyawan_id, karyawan_nama: m.nama, divisi: m.divisi, jabatan: m.jabatan, periode: k.periode, skor: k.skor, catatan: k.catatan }))
 }
 /// Ringkasan rata-rata skor per divisi (agregasi dihitung dari data Repository).
-pub async fn ringkasan_tim(State(st): State<AppState>, _u: AuthUser) -> AppResult<Json<Vec<RingkasanTim>>> {
+pub async fn ringkasan_tim(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<RingkasanTim>>> {
+    wajib_hr_manajer(&user)?;
     let repo = KinerjaRepository::new(st.db.clone());
     let karyawan = KaryawanRepository::new(st.db.clone());
     let mut agg: BTreeMap<String, (i64, i64)> = BTreeMap::new();

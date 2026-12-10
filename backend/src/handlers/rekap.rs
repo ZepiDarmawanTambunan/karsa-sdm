@@ -23,12 +23,24 @@ fn tahun_valid(t: Option<i32>) -> AppResult<i32> {
     Ok(t)
 }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<TahunQuery>) -> AppResult<Json<Vec<RekapPajakItem>>> {
+/// Rekap ini memuat penghasilan & PPh SEMUA karyawan — hanya
+/// Admin HR / Manajer (peran Karyawan memakai Slip Saya untuk
+/// datanya sendiri).
+fn wajib_hr_manajer(user: &AuthUser) -> AppResult<()> {
+    if user.peran != "Admin HR" && user.peran != "Manajer" {
+        return Err(AppError::Forbidden("hanya Admin HR atau Manajer yang boleh melihat rekap pajak tahunan".into()));
+    }
+    Ok(())
+}
+
+pub async fn list(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<TahunQuery>) -> AppResult<Json<Vec<RekapPajakItem>>> {
+    wajib_hr_manajer(&user)?;
     let tahun = tahun_valid(q.tahun)?;
     Ok(Json(svc::rekap_tahun(&st.db, tahun).await?))
 }
 
-pub async fn export_csv(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<TahunQuery>) -> AppResult<impl IntoResponse> {
+pub async fn export_csv(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<TahunQuery>) -> AppResult<impl IntoResponse> {
+    wajib_hr_manajer(&user)?;
     let tahun = tahun_valid(q.tahun)?;
     let items = svc::rekap_tahun(&st.db, tahun).await?;
     let csv = svc::rekap_csv(tahun, &items);

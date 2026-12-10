@@ -34,28 +34,42 @@ async fn resp(st: &AppState, k: crate::entities::kontrak::Model) -> KontrakRespo
     svc::respons(&k, nama, divisi, jabatan, &hari_ini(), pembagi_kompensasi(st).await)
 }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<KontrakResponse>>> {
+fn wajib_hr_manajer(user: &AuthUser) -> AppResult<()> {
+    if user.peran != "Admin HR" && user.peran != "Manajer" {
+        return Err(AppError::Forbidden("hanya Admin HR atau Manajer yang boleh mengelola kontrak kerja".into()));
+    }
+    Ok(())
+}
+
+pub async fn list(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<KontrakResponse>>> {
     if let Some(j) = &q.jenis { if !j.is_empty() { validasi::validasi_jenis_kontrak(j)?; } }
     if let Some(s) = &q.status { if !s.is_empty() { validasi::validasi_status_kontrak(s)?; } }
     if let Some(k) = q.karyawan_id { validasi::validasi_id(k, "karyawan_id")?; }
+    // Self-service: peran Karyawan hanya melihat kontraknya sendiri
+    // (baris kontrak memuat snapshot gaji pokok).
+    let filter_karyawan = if user.peran == "Karyawan" { user.karyawan_id } else { q.karyawan_id };
     let repo = KontrakRepository::new(st.db.clone());
     let mut out = Vec::new();
-    for k in repo.list(q.karyawan_id, q.jenis.as_deref(), q.status.as_deref()).await? {
+    for k in repo.list(filter_karyawan, q.jenis.as_deref(), q.status.as_deref()).await? {
         out.push(resp(&st, k).await);
     }
     Ok(Json(out))
 }
 
-pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>) -> AppResult<Json<KontrakResponse>> {
+pub async fn get_one(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>) -> AppResult<Json<KontrakResponse>> {
     let id = validasi::parse_id(&raw, "id kontrak")?;
     let k = KontrakRepository::new(st.db.clone()).find_by_id(id).await?
         .ok_or_else(|| AppError::not_found("kontrak tidak ditemukan"))?;
+    if user.peran == "Karyawan" && user.karyawan_id != Some(k.karyawan_id) {
+        return Err(AppError::Forbidden("kontrak ini bukan milik Anda".into()));
+    }
     Ok(Json(resp(&st, k).await))
 }
 
 /// Ringkasan kontrak Berjalan yang berakhir dalam `hari` hari ke
 /// depan (bawaan 30) — sumber widget dashboard & halaman kontrak.
-pub async fn segera_berakhir(State(st): State<AppState>, _u: AuthUser) -> AppResult<Json<Vec<KontrakResponse>>> {
+pub async fn segera_berakhir(State(st): State<AppState>, user: AuthUser) -> AppResult<Json<Vec<KontrakResponse>>> {
+    wajib_hr_manajer(&user)?;
     let repo = KontrakRepository::new(st.db.clone());
     let batas = (Local::now().date_naive() + chrono::Duration::days(30)).format("%Y-%m-%d").to_string();
     let mut out = Vec::new();
@@ -64,6 +78,7 @@ pub async fn segera_berakhir(State(st): State<AppState>, _u: AuthUser) -> AppRes
 }
 
 pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<KontrakInput>) -> AppResult<Json<KontrakResponse>> {
+    wajib_hr_manajer(&user)?;
     validasi::validasi_kontrak(&body)?;
     let k = KaryawanRepository::new(st.db.clone()).find_by_id(body.karyawan_id).await?
         .ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))?;
@@ -88,6 +103,7 @@ pub async fn update_status(State(st): State<AppState>, user: AuthUser, Path(raw)
     let id = validasi::parse_id(&raw, "id kontrak")?;
     validasi::validasi_status_kontrak(&body.status)?;
     if body.status == "Berjalan" || body.status == "Diperpanjang" {
+    wajib_hr_manajer(&user)?;
         return Err(AppError::bad("status Berjalan/Diperpanjang tidak dapat ditetapkan langsung; gunakan buat kontrak atau perpanjang"));
     }
     let repo = KontrakRepository::new(st.db.clone());
@@ -143,6 +159,7 @@ pub async fn perpanjang(State(st): State<AppState>, user: AuthUser, Path(raw): P
     let existing = repo.find_by_id(id).await?
         .ok_or_else(|| AppError::not_found("kontrak tidak ditemukan"))?;
     if existing.status != "Berjalan" {
+    wajib_hr_manajer(&user)?;
         return Err(AppError::bad("hanya kontrak berstatus Berjalan yang dapat diperpanjang"));
     }
     // Kontrak baru mulai sehari setelah kontrak lama selesai (atau

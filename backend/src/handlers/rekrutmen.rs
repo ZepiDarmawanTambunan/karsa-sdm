@@ -7,6 +7,16 @@ use crate::AppState;
 use axum::{extract::{Path, State}, Json};
 use serde::Deserialize;
 
+/// Rekrutmen adalah data HR — peran Karyawan tidak mengelola
+/// lowongan/kandidat (daftar lowongan tetap dapat dibaca semua
+/// peran untuk kebutuhan referensi internal).
+fn wajib_hr_manajer(user: &AuthUser) -> AppResult<()> {
+    if user.peran != "Admin HR" && user.peran != "Manajer" {
+        return Err(AppError::Forbidden("hanya Admin HR atau Manajer yang boleh mengelola rekrutmen".into()));
+    }
+    Ok(())
+}
+
 pub async fn list_lowongan(State(st): State<AppState>, _u: AuthUser) -> AppResult<Json<Vec<LowonganResponse>>> {
     let repo = LowonganRepository::new(st.db.clone());
     let kandidat = KandidatRepository::new(st.db.clone());
@@ -17,14 +27,16 @@ pub async fn list_lowongan(State(st): State<AppState>, _u: AuthUser) -> AppResul
     }
     Ok(Json(out))
 }
-pub async fn create_lowongan(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<LowonganInput>) -> AppResult<Json<LowonganResponse>> {
+pub async fn create_lowongan(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<LowonganInput>) -> AppResult<Json<LowonganResponse>> {
+    wajib_hr_manajer(&user)?;
     validasi::validasi_lowongan(&body)?;
     let repo = LowonganRepository::new(st.db.clone());
     let l = repo.create(&body).await?;
     Ok(Json(LowonganResponse { id: l.id, posisi: l.posisi, divisi: l.divisi, penempatan: l.penempatan, status: l.status, jumlah_kandidat: 0 }))
 }
 
-pub async fn update_lowongan(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<LowonganInput>) -> AppResult<Json<LowonganResponse>> {
+pub async fn update_lowongan(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<LowonganInput>) -> AppResult<Json<LowonganResponse>> {
+    wajib_hr_manajer(&user)?;
     let id = validasi::parse_id(&raw, "id lowongan")?;
     validasi::validasi_lowongan(&body)?;
     let repo = LowonganRepository::new(st.db.clone());
@@ -56,7 +68,8 @@ pub async fn list_kandidat(State(st): State<AppState>, _u: AuthUser, ValidQuery(
     for k in repo.list(q.lowongan_id).await? { out.push(kandidat_resp(&st, k).await); }
     Ok(Json(out))
 }
-pub async fn create_kandidat(State(st): State<AppState>, _u: AuthUser, ValidJson(body): ValidJson<KandidatInput>) -> AppResult<Json<KandidatResponse>> {
+pub async fn create_kandidat(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<KandidatInput>) -> AppResult<Json<KandidatResponse>> {
+    wajib_hr_manajer(&user)?;
     validasi::validasi_kandidat(&body)?;
     validasi::validasi_id(body.lowongan_id, "lowongan_id")?;
     let lowongan = LowonganRepository::new(st.db.clone()).find_by_id(body.lowongan_id).await?
@@ -65,7 +78,8 @@ pub async fn create_kandidat(State(st): State<AppState>, _u: AuthUser, ValidJson
     let k = repo.create(&body, &lowongan.posisi).await?;
     Ok(Json(kandidat_resp(&st, k).await))
 }
-pub async fn update_tahap(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<TahapInput>) -> AppResult<Json<KandidatResponse>> {
+pub async fn update_tahap(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<TahapInput>) -> AppResult<Json<KandidatResponse>> {
+    wajib_hr_manajer(&user)?;
     let id = validasi::parse_id(&raw, "id kandidat")?;
     validasi::validasi_tahap(&body.tahap)?;
     let repo = KandidatRepository::new(st.db.clone());

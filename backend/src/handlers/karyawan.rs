@@ -10,14 +10,34 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 pub struct ListQuery { pub search: Option<String>, pub divisi: Option<String>, pub status: Option<String>, pub cabang_id: Option<i32> }
 
-pub async fn list(State(st): State<AppState>, _u: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<KaryawanResponse>>> {
+fn wajib_admin(user: &AuthUser) -> AppResult<()> {
+    if user.peran != "Admin HR" {
+        return Err(AppError::Forbidden("hanya Admin HR yang boleh mengelola data master karyawan".into()));
+    }
+    Ok(())
+}
+
+pub async fn list(State(st): State<AppState>, user: AuthUser, ValidQuery(q): ValidQuery<ListQuery>) -> AppResult<Json<Vec<KaryawanResponse>>> {
     // Query tervalidasi: status bila diisi harus anggota enum.
     if let Some(s) = &q.status { if !s.is_empty() { validasi::validasi_status_karyawan(s)?; } }
     let repo = KaryawanRepository::new(st.db.clone());
+    // Self-service: peran Karyawan hanya melihat datanya sendiri —
+    // daftar ini memuat gaji pokok semua orang, jadi tidak dibuka
+    // untuk peran Karyawan (pola yang sama seperti daftar payroll).
+    if user.peran == "Karyawan" {
+        let own = match user.karyawan_id {
+            Some(id) => repo.find_by_id(id).await?.into_iter().collect(),
+            None => Vec::new(),
+        };
+        return Ok(Json(own));
+    }
     Ok(Json(repo.list_cabang(q.search.as_deref(), q.divisi.as_deref(), q.status.as_deref(), q.cabang_id).await?))
 }
-pub async fn get_one(State(st): State<AppState>, _u: AuthUser, Path(raw): Path<String>) -> AppResult<Json<KaryawanResponse>> {
+pub async fn get_one(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>) -> AppResult<Json<KaryawanResponse>> {
     let id = validasi::parse_id(&raw, "id karyawan")?;
+    if user.peran == "Karyawan" && user.karyawan_id != Some(id) {
+        return Err(AppError::Forbidden("akun Karyawan hanya dapat melihat data karyawan miliknya sendiri".into()));
+    }
     let repo = KaryawanRepository::new(st.db.clone());
     repo.find_by_id(id).await?.map(Json).ok_or_else(|| AppError::not_found("karyawan tidak ditemukan"))
 }
@@ -44,6 +64,7 @@ async fn cek_cabang(st: &AppState, cabang_id: Option<i32>) -> AppResult<()> {
 }
 
 pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
+    wajib_admin(&user)?;
     // Validator lapisan Service berjalan SEBELUM Repository disentuh.
     validasi::validasi_karyawan(&body)?;
     let repo = KaryawanRepository::new(st.db.clone());
@@ -60,6 +81,7 @@ pub async fn create(State(st): State<AppState>, user: AuthUser, ValidJson(body):
     Ok(Json(dibuat))
 }
 pub async fn update(State(st): State<AppState>, user: AuthUser, Path(raw): Path<String>, ValidJson(body): ValidJson<KaryawanInput>) -> AppResult<Json<KaryawanResponse>> {
+    wajib_admin(&user)?;
     let id = validasi::parse_id(&raw, "id karyawan")?;
     validasi::validasi_karyawan(&body)?;
     let repo = KaryawanRepository::new(st.db.clone());
