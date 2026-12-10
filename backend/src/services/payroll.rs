@@ -224,7 +224,35 @@ pub async fn generate_payroll(db: &DatabaseConnection, periode: &str, paksa_bula
 
     let aktif = crate::repositories::KaryawanRepository::new(db.clone()).list_aktif().await?;
     for k in &aktif {
-        if payroll_repo.exists(k.id, periode).await? { continue; }
+        // Generate ULANG menghitung ulang baris yang masih "Proses"
+        // (draf): koreksi yang datang setelah generate pertama —
+        // klaim/lembur yang baru disetujui, kasbon baru, perubahan
+        // komponen — harus tercermin. Baris "Terbayar" adalah final
+        // dan TIDAK pernah diubah generate. Sebelum hitung ulang,
+        // tautan baris lama dilepas (lembur/klaim/THR kembali belum
+        // masuk payroll; pembayaran kasbon baris itu dihapus) agar
+        // tidak ada yang ganda atau hilang diam-diam.
+        let klaim_repo_awal = crate::repositories::KlaimRepository::new(db.clone());
+        let thr_repo_awal = crate::repositories::ThrRepository::new(db.clone());
+        let mut hitung_ulang_id: Option<i32> = None;
+        if let Some(lama) = payroll_repo.find_by_karyawan_periode(k.id, periode).await? {
+            if lama.status == "Terbayar" { continue; }
+            let sekarang = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+            lembur_repo.lepaskan_payroll(lama.id).await?;
+            klaim_repo_awal.lepaskan_payroll(lama.id, &sekarang).await?;
+            thr_repo_awal.lepaskan_payroll(lama.id).await?;
+            for kb_id in klaim_repo_awal.hapus_pembayaran_payroll(lama.id).await? {
+                // Kasbon yang sempat LUNAS hanya karena pembayaran
+                // baris ini kembali AKTIF bila sisanya muncul lagi.
+                if let Some(kb) = klaim_repo_awal.find_kasbon(kb_id).await? {
+                    let sisa = kb.nominal - klaim_repo_awal.total_terbayar(kb_id).await?;
+                    if sisa > 0 && kb.status == "LUNAS" {
+                        klaim_repo_awal.set_status_kasbon(kb_id, "AKTIF", &sekarang).await?;
+                    }
+                }
+            }
+            hitung_ulang_id = Some(lama.id);
+        }
 
         // 1) Nominalkan komponen dari penugasan aktif.
         let mut komponen: Vec<KomponenHitung> = Vec::new();
@@ -311,9 +339,9 @@ pub async fn generate_payroll(db: &DatabaseConnection, periode: &str, paksa_bula
         // 2c) Kasbon AKTIF (migrasi 016) -> potongan non-pajak
         // sebesar min(cicilan, sisa). Pembayaran dicatat setelah
         // baris payroll tersimpan (satu baris per kasbon per
-        // payroll, UNIQUE) — dan karena baris payroll yang sudah
-        // ada dilewati di awal loop, generate ulang tidak pernah
-        // menggandakan potongan.
+        // payroll, UNIQUE). Generate ulang aman: pembayaran milik
+        // baris lama sudah dihapus di awal loop, jadi potongan
+        // dihitung dari sisa terkini dan tidak pernah ganda.
         let mut potongan_kasbon: Vec<(i32, i64, i64)> = Vec::new(); // (kasbon_id, potongan, sisa_sesudah)
         for kb in klaim_repo.list_kasbon_aktif_karyawan(k.id).await? {
             let terbayar = klaim_repo.total_terbayar(kb.id).await?;
@@ -371,7 +399,11 @@ pub async fn generate_payroll(db: &DatabaseConnection, periode: &str, paksa_bula
             if let Some(p) = &ptkp_row {
                 let lapisan17: Vec<(i64, Option<i64>, f64)> = param_repo.list_pasal17().await?
                     .iter().map(|l| (l.batas_bawah, l.batas_atas, l.tarif_persen)).collect();
-                let baris_tahun = payroll_repo.list_karyawan_tahun(k.id, tahun).await?;
+                // Kecualikan baris periode ini sendiri: pada hitung
+                // ulang, baris lama periode yang sama masih tersimpan
+                // dan tidak boleh ikut terhitung (akan ganda).
+                let baris_tahun: Vec<_> = payroll_repo.list_karyawan_tahun(k.id, tahun).await?
+                    .into_iter().filter(|b| b.periode != periode).collect();
                 let bruto_tahun: i64 = baris_tahun.iter().map(|b| b.bruto_pajak).sum::<i64>() + hasil.bruto_pajak;
                 let iuran_tahun: i64 = baris_tahun.iter().map(|b| b.bpjs_ketenagakerjaan).sum::<i64>()
                     + hasil.jht_karyawan + hasil.jp_karyawan;
@@ -406,7 +438,11 @@ pub async fn generate_payroll(db: &DatabaseConnection, periode: &str, paksa_bula
             bulan_terakhir, versi_parameter_snapshot: konteks.snapshot_json.clone(),
             nama_snapshot: k.nama.clone(), divisi_snapshot: k.divisi.clone(), jabatan_snapshot: k.jabatan.clone(),
         };
-        let dibuat = payroll_repo.create_resmi(&baris, &hasil.detail).await?;
+        let dibuat = match hitung_ulang_id {
+            Some(id) => payroll_repo.update_resmi(id, &baris, &hasil.detail).await?
+                .ok_or_else(|| crate::error::AppError::not_found("baris payroll untuk dihitung ulang tidak ditemukan"))?,
+            None => payroll_repo.create_resmi(&baris, &hasil.detail).await?,
+        };
         for l in &lembur_rows {
             lembur_repo.tandai_masuk_payroll(l.id, dibuat.id).await?;
         }

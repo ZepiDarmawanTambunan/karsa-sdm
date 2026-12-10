@@ -137,6 +137,20 @@ impl LemburRepository {
         a.update(&self.db).await?;
         Ok(())
     }
+    /// Lepaskan semua lembur dari satu baris payroll (dipakai saat
+    /// baris itu dihitung ulang oleh generate): lembur kembali
+    /// "belum masuk payroll" agar dapat terpilih lagi.
+    pub async fn lepaskan_payroll(&self, payroll_id: i32) -> Result<(), DbErr> {
+        let rows = lembur::Entity::find()
+            .filter(lembur::Column::PayrollId.eq(payroll_id)).all(&self.db).await?;
+        for m in rows {
+            let mut a: lembur::ActiveModel = m.into();
+            a.masuk_payroll = Set(false);
+            a.payroll_id = Set(None);
+            a.update(&self.db).await?;
+        }
+        Ok(())
+    }
     pub async fn count_menunggu(&self) -> Result<u64, DbErr> {
         lembur::Entity::find()
             .filter(lembur::Column::Status.is_in(["MENUNGGU_ATASAN", "MENUNGGU_HR"]))

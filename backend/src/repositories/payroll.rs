@@ -41,6 +41,47 @@ impl PayrollRepository {
             .filter(payroll::Column::KaryawanId.eq(karyawan_id))
             .filter(payroll::Column::Periode.eq(periode)).count(&self.db).await? > 0)
     }
+    pub async fn find_by_karyawan_periode(&self, karyawan_id: i32, periode: &str) -> Result<Option<payroll::Model>, DbErr> {
+        payroll::Entity::find()
+            .filter(payroll::Column::KaryawanId.eq(karyawan_id))
+            .filter(payroll::Column::Periode.eq(periode)).one(&self.db).await
+    }
+    /// Hitung ulang baris payroll yang masih "Proses": nilai salinan
+    /// diganti hasil hitung baru dan rincian snapshot diganti seluruhnya
+    /// (id baris dipertahankan agar tautan slip stabil). Dipakai
+    /// generate ulang; baris "Terbayar" tidak pernah lewat sini.
+    pub async fn update_resmi(&self, id: i32, p: &PayrollBaru, detail: &[(String, String, i64, Option<String>)]) -> Result<Option<payroll::Model>, DbErr> {
+        let Some(m) = self.find_by_id(id).await? else { return Ok(None) };
+        let mut a: payroll::ActiveModel = m.into();
+        a.gaji_pokok = Set(p.gaji_pokok);
+        a.tunjangan = Set(p.tunjangan);
+        a.bpjs_kesehatan = Set(p.bpjs_kesehatan);
+        a.bpjs_ketenagakerjaan = Set(p.bpjs_ketenagakerjaan);
+        a.pph21 = Set(p.pph21);
+        a.gaji_bersih = Set(p.gaji_bersih);
+        a.nama_snapshot = Set(Some(p.nama_snapshot.clone()));
+        a.divisi_snapshot = Set(Some(p.divisi_snapshot.clone()));
+        a.jabatan_snapshot = Set(Some(p.jabatan_snapshot.clone()));
+        a.bruto_pajak = Set(p.bruto_pajak);
+        a.total_beban_perusahaan = Set(p.total_beban_perusahaan);
+        a.status_ptkp_snapshot = Set(Some(p.status_ptkp_snapshot.clone()));
+        a.kategori_ter_snapshot = Set(p.kategori_ter_snapshot.clone());
+        a.tarif_ter_snapshot = Set(p.tarif_ter_snapshot);
+        a.bulan_terakhir = Set(p.bulan_terakhir);
+        a.versi_parameter_snapshot = Set(Some(p.versi_parameter_snapshot.clone()));
+        let m = a.update(&self.db).await?;
+        payroll_detail::Entity::delete_many()
+            .filter(payroll_detail::Column::PayrollId.eq(id)).exec(&self.db).await?;
+        for (i, (nama, jenis, jumlah, keterangan)) in detail.iter().enumerate() {
+            payroll_detail::ActiveModel {
+                payroll_id: Set(id), nama_snapshot: Set(nama.clone()),
+                jenis: Set(jenis.clone()), jumlah: Set(*jumlah),
+                urutan: Set(i as i32 + 1), keterangan: Set(keterangan.clone()),
+                ..Default::default()
+            }.insert(&self.db).await?;
+        }
+        Ok(Some(m))
+    }
     /// Buat baris payroll: seluruh komponen angka adalah NILAI SALINAN
     /// hasil hitung saat generate (tidak pernah dihitung ulang dari gaji
     /// master saat dibaca), dan nama/divisi/jabatan disimpan sebagai

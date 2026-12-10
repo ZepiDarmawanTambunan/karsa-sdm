@@ -86,6 +86,34 @@ impl KlaimRepository {
         a.update(&self.db).await?;
         Ok(())
     }
+    /// Lepaskan semua klaim dari satu baris payroll (dipakai saat
+    /// baris itu dihitung ulang oleh generate): klaim kembali
+    /// "belum masuk payroll" agar dapat terpilih lagi.
+    pub async fn lepaskan_payroll(&self, payroll_id: i32, sekarang: &str) -> Result<(), DbErr> {
+        let rows = klaim::Entity::find()
+            .filter(klaim::Column::PayrollId.eq(payroll_id)).all(&self.db).await?;
+        for m in rows {
+            let mut a: klaim::ActiveModel = m.into();
+            a.masuk_payroll = Set(false);
+            a.payroll_id = Set(None);
+            a.diubah_pada = Set(sekarang.to_string());
+            a.update(&self.db).await?;
+        }
+        Ok(())
+    }
+    /// Hapus catatan pembayaran kasbon milik satu baris payroll
+    /// (dipakai saat baris itu dihitung ulang): mengembalikan daftar
+    /// id kasbon yang terdampak agar statusnya dapat disegarkan.
+    pub async fn hapus_pembayaran_payroll(&self, payroll_id: i32) -> Result<Vec<i32>, DbErr> {
+        let rows = kasbon_pembayaran::Entity::find()
+            .filter(kasbon_pembayaran::Column::PayrollId.eq(payroll_id)).all(&self.db).await?;
+        let mut ids: Vec<i32> = rows.iter().map(|r| r.kasbon_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        kasbon_pembayaran::Entity::delete_many()
+            .filter(kasbon_pembayaran::Column::PayrollId.eq(payroll_id)).exec(&self.db).await?;
+        Ok(ids)
+    }
     pub async fn count_menunggu(&self) -> Result<u64, DbErr> {
         klaim::Entity::find()
             .filter(klaim::Column::Status.is_in(["MENUNGGU_ATASAN", "MENUNGGU_HR"]))

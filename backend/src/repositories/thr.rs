@@ -89,6 +89,18 @@ impl ThrRepository {
         }
         Ok(out)
     }
+    /// Lepaskan semua penerima THR dari satu baris payroll (dipakai
+    /// saat baris itu dihitung ulang oleh generate).
+    pub async fn lepaskan_payroll(&self, payroll_id: i32) -> Result<(), DbErr> {
+        let rows = thr_penerima::Entity::find()
+            .filter(thr_penerima::Column::PayrollId.eq(payroll_id)).all(&self.db).await?;
+        for m in rows {
+            let mut a: thr_penerima::ActiveModel = m.into();
+            a.payroll_id = Set(None);
+            a.update(&self.db).await?;
+        }
+        Ok(())
+    }
     pub async fn tandai_payroll(&self, penerima_id: i32, payroll_id: i32) -> Result<(), DbErr> {
         if let Some(m) = thr_penerima::Entity::find_by_id(penerima_id).one(&self.db).await? {
             let mut a: thr_penerima::ActiveModel = m.into();
